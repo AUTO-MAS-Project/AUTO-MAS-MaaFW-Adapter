@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "reports": [
+    {
+      "configType": "MaaFWConfig",
+      "archivePrefix": "mfw",
+      "frameworkArchive": {
+        "kind": "maafw",
+        "scope": "project"
+      }
+    }
+  ]
+}
