@@ -73,6 +73,86 @@ ol {
   min-width: 12rem;
 }
 
+/* 「添加任务」：收起时是一个输入框样的按钮；展开后搜索框在正中，候选任务围着它转圈 */
+.add-task-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 220px;
+  color: var(--mas-text-secondary, GrayText);
+  text-align: start;
+}
+
+.add-task-trigger:hover:not(:disabled) {
+  border-color: var(--mas-primary, Highlight);
+}
+
+.add-task-menu {
+  overflow-x: auto;
+  padding: 4px 0;
+}
+
+.add-task-canvas {
+  position: relative;
+  margin-inline: auto;
+}
+
+.add-task-search {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--mas-primary, Highlight);
+  border-radius: var(--mas-radius, 6px);
+  color: inherit;
+  background: var(--mas-bg-base, Canvas);
+  font: inherit;
+  outline: 2px solid color-mix(in srgb, var(--mas-primary, Highlight) 25%, transparent);
+}
+
+.add-task-item {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.add-task-item.column {
+  writing-mode: vertical-rl;
+  padding: 8px 0;
+}
+
+.add-task-item:hover:not(:disabled),
+.add-task-item:focus-visible {
+  border-color: var(--mas-primary, Highlight);
+}
+
+.add-task-item.pretask {
+  border-color: color-mix(in srgb, #9b6be8 60%, transparent);
+}
+
+.add-task-item.miss {
+  opacity: 0.2;
+}
+
+.add-task-no {
+  flex: none;
+  color: var(--mas-text-secondary, GrayText);
+  font-size: 10px;
+  writing-mode: horizontal-tb;
+}
+
+.add-task-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .queue-editor {
   margin-block-start: 8px;
   padding: 12px;

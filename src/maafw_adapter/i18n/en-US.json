@@ -49,7 +49,6 @@
   "plugins.maafw_adapter.panel.queue": "Task queue",
   "plugins.maafw_adapter.panel.queueSources": "Imports and templates",
   "plugins.maafw_adapter.panel.projectRequired": "Import a MaaFW project in the script settings first",
-  "plugins.maafw_adapter.panel.chooseTask": "Choose a task",
   "plugins.maafw_adapter.panel.addTask": "Add task",
   "plugins.maafw_adapter.panel.emptyQueue": "The queue is empty",
   "plugins.maafw_adapter.panel.hiddenTasks": "Unavailable with the current controller or resource",
