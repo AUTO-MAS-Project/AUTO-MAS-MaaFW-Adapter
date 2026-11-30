@@ -14,7 +14,8 @@
 #   You should have received a copy of the GNU Affero General Public License
 #   along with AUTO-MAS. If not, see <https://www.gnu.org/licenses/>.
 #   Contact: DLmaster_361@163.com
-"""外壳配置导入的 3 个端点与端点专用模型（从宿主 ``app/task/MaaFW/api.py`` 原样搬来）。
+"""外壳配置导入的 3 个端点与端点专用模型（从宿主 ``app/task/MaaFW/api.py`` 原样搬来），
+外加通用脚本「转为 MFW」提示用的项目检查端点。
 
 端点函数名、路径、docstring、``response_model`` 不改：operation id 由函数名和路径生成，
 MCP 白名单靠它。端点实现 ``shell_api`` 只在端点函数体内导入。
@@ -105,6 +106,29 @@ class MaaFWShellInstanceApplyOut(OutBase):
     )
 
 
+class MaaFWProjectDetectIn(BaseModel):
+    path: str = Field(..., min_length=1, description="要检查的目录（只看这一层）")
+
+
+class MaaFWProjectDetectData(BaseModel):
+    loadable: bool = Field(
+        default=False, description="目录能不能作为 MFW 项目导入（与导入时同一个解析器）"
+    )
+    name: Optional[str] = Field(
+        default=None, description="interface.json 的 label，没有或是翻译键时取 name"
+    )
+    version: Optional[str] = Field(
+        default=None, description="interface.json 的 version"
+    )
+    error: Optional[str] = Field(default=None, description="不能导入时的原因")
+
+
+class MaaFWProjectDetectOut(OutBase):
+    data: MaaFWProjectDetectData = Field(
+        default_factory=MaaFWProjectDetectData, description="检查结果"
+    )
+
+
 # 端点按宿主原来的样子挂在 ``/api/scripts`` 下、带同样的标签：宿主是把这组路由
 # include 进 ``APIRouter(prefix="/api/scripts", tags=["脚本管理"])`` 的。
 _routes = APIRouter()
@@ -177,6 +201,48 @@ async def apply_maafw_shell_instance(
         payload.scriptId, payload.userId, payload.instanceId, payload.path
     )
     return MaaFWShellInstanceApplyOut(**reply.out_fields())
+
+
+def _detect_project(path: str) -> MaaFWProjectDetectData:
+    from pathlib import Path
+
+    from maafw_interface.interface.loader import (
+        MaaFWInterfaceLoadError,
+        load_interface_model_cached,
+    )
+
+    root = Path(path)
+    if not root.is_dir():
+        return MaaFWProjectDetectData(error="目录不存在")
+    try:
+        model = load_interface_model_cached(root)
+    except MaaFWInterfaceLoadError as exc:
+        return MaaFWProjectDetectData(error=str(exc))
+    except (OSError, ValueError) as exc:
+        return MaaFWProjectDetectData(error=f"interface.json 读取失败：{exc}")
+    label = model.label if model.label and not model.label.startswith("$") else None
+    return MaaFWProjectDetectData(
+        loadable=True, name=label or model.name, version=model.version
+    )
+
+
+@_routes.post(
+    "/maafw/project/detect",
+    tags=["MaaFW"],
+    summary="检查一个目录能不能作为 MFW 项目导入",
+    response_model=MaaFWProjectDetectOut,
+    status_code=200,
+)
+async def detect_maafw_project(
+    payload: MaaFWProjectDetectIn = Body(...),
+) -> MaaFWProjectDetectOut:
+    """只读。和导入项目用同一个解析器、同一口径：只看所给目录本身的 interface.json /
+    interface.jsonc，不往上下层找。通用脚本编辑页用它提示「转为 MFW」。"""
+
+    import asyncio
+
+    data = await asyncio.to_thread(_detect_project, payload.path)
+    return MaaFWProjectDetectOut(data=data)
 
 
 router = APIRouter()
