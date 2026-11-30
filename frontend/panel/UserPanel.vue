@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import AddTaskSpiral from './AddTaskSpiral.vue'
 import { input, usePanel } from './bridge'
 import ConfigField from './ConfigField.vue'
 import QueueSources from './QueueSources.vue'
@@ -47,7 +48,6 @@ const snapshot = computed(() =>
     { keepMissing: true }
   )
 )
-const added = ref('')
 const selected = ref('')
 
 const controller = computed(() => {
@@ -117,10 +117,8 @@ async function save(next: MaaFWTaskSnapshot, preset?: string) {
   importedSnapshot.value = undefined
 }
 
-function addTask() {
+function addTask(task: MaaFWTaskInfo) {
   return panel.run(async () => {
-    const task = tasks.value.get(added.value)
-    if (!task) return
     const next = snapshot.value
     const ids = buildMaaFWTaskInstanceIds(task.name, task.repeatCount, next.taskOrder)
     const order = [...next.taskOrder, ...ids]
@@ -130,7 +128,6 @@ function addTask() {
       taskChecked: { ...next.taskChecked, ...Object.fromEntries(ids.map(id => [id, true])) },
     })
     selected.value = ids[0]
-    added.value = ''
   })
 }
 
@@ -212,15 +209,7 @@ function setLabel(event: Event, task: MaaFWTaskInfo) {
       </div>
       <p v-if="!preview" class="hint">{{ t('projectRequired') }}</p>
       <template v-else>
-        <div class="actions task-select">
-          <select v-model="added" :aria-label="t('addTask')">
-            <option value="" disabled>{{ t('chooseTask') }}</option>
-            <option v-for="task in available" :key="task.name" :value="task.name">
-              {{ task.label || task.name }}
-            </option>
-          </select>
-          <button type="button" :disabled="!added" @click="addTask">{{ t('addTask') }}</button>
-        </div>
+        <AddTaskSpiral :tasks="available" :disabled="disabled" :t="t" @add="addTask" />
         <p v-if="!visibleOrder.length" class="hint">{{ t('emptyQueue') }}</p>
         <p v-if="visibleOrder.length !== snapshot.taskOrder.length" class="hint">
           {{ t('hiddenTasks') }} ({{ snapshot.taskOrder.length - visibleOrder.length }})

@@ -49,7 +49,6 @@
   "plugins.maafw_adapter.panel.queue": "任务队列",
   "plugins.maafw_adapter.panel.queueSources": "导入和模板",
   "plugins.maafw_adapter.panel.projectRequired": "请先在托管设置中导入 MaaFW 项目",
-  "plugins.maafw_adapter.panel.chooseTask": "选择任务",
   "plugins.maafw_adapter.panel.addTask": "添加任务",
   "plugins.maafw_adapter.panel.emptyQueue": "当前队列没有任务",
   "plugins.maafw_adapter.panel.hiddenTasks": "当前控制方式或资源下不可用",
