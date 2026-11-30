@@ -112,7 +112,8 @@ class MaaFWProjectDetectIn(BaseModel):
 
 class MaaFWProjectDetectData(BaseModel):
     loadable: bool = Field(
-        default=False, description="目录能不能作为 MFW 项目导入（与导入时同一个解析器）"
+        default=False,
+        description="目录能不能作为 MFW 项目导入：先过来源目录字段的校验（禁用目录等），再用导入时同一个解析器读 interface",
     )
     name: Optional[str] = Field(
         default=None, description="interface.json 的 label，没有或是翻译键时取 name"
@@ -210,9 +211,21 @@ def _detect_project(path: str) -> MaaFWProjectDetectData:
         MaaFWInterfaceLoadError,
         load_interface_model_cached,
     )
+    from pydantic import ValidationError
 
-    root = Path(path)
-    if not root.is_dir():
+    from .config import MaaFWConfig
+
+    # 先过来源目录字段自己的校验（禁用目录等），与导入时同一口径：这里不收的，导入也会拒
+    try:
+        root = MaaFWConfig.InfoFields.model_validate({"Path": path}).Path
+    except ValidationError as exc:
+        return MaaFWProjectDetectData(error=exc.errors()[0]["msg"])
+    if root is None:
+        # 字段对禁用目录（系统目录、AUTO-MAS 自己的目录等）是置空而不是报错
+        if Path(path).is_dir():
+            return MaaFWProjectDetectData(error="这个目录不能作为 MFW 项目来源")
+        return MaaFWProjectDetectData(error="目录不存在")
+    if not Path(root).is_dir():
         return MaaFWProjectDetectData(error="目录不存在")
     try:
         model = load_interface_model_cached(root)
