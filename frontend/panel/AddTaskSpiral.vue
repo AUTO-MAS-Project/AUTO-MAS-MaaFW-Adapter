@@ -60,21 +60,38 @@ async function close(restoreFocus = true) {
   trigger.value?.focus()
 }
 
+// 选中后父组件会保存，保存期间按钮被禁用、焦点落空；保存完再把焦点还给按钮，方便连续添加
+let refocusAfterSave = false
+
 function pick(task: MaaFWTaskInfo) {
+  refocusAfterSave = true
   void close()
   emit('add', task)
 }
 
-function pickFirst() {
-  const task = candidates.value.find(item => matchesMaaFWAddTaskKeyword(item, keyword.value))
+function onEnter(event: KeyboardEvent) {
+  // 输入法确认候选词的回车只用来上屏，不加任务（组字期间 v-model 还没更新）
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  const typed = search.value?.value ?? keyword.value
+  const task = candidates.value.find(item => matchesMaaFWAddTaskKeyword(item, typed))
   if (task) pick(task)
 }
 
-// 锁定（运行中、保存中）时收起
 watch(
   () => props.disabled,
-  value => {
-    if (value) void close(false)
+  async value => {
+    // 锁定（运行中、保存中）时收起
+    if (value) {
+      void close(false)
+      return
+    }
+    if (!refocusAfterSave) return
+    refocusAfterSave = false
+    await nextTick()
+    // 用户已经把焦点挪到别处就不抢
+    const active = document.activeElement
+    if (!active || active === document.body) trigger.value?.focus()
   }
 )
 onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown))
@@ -108,7 +125,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown)
           :style="searchStyle"
           :placeholder="t('addTask')"
           :aria-label="t('addTask')"
-          @keydown.enter.prevent="pickFirst"
+          @keydown.enter="onEnter"
         />
         <button
           v-for="(task, index) in candidates"
