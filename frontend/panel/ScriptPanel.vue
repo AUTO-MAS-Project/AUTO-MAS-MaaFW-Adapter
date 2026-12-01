@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
-import { selection, usePanel } from './bridge'
+import {
+  FolderOpenOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  SyncOutlined,
+  ToolOutlined,
+} from '@ant-design/icons-vue'
+import { SectionCard } from '@auto-mas/ui'
+import { usePanel, type HostPluginPanelContext } from './bridge'
 import ConfigField from './ConfigField.vue'
 import ScriptRun from './ScriptRun.vue'
 import ScriptHotkeys from './ScriptHotkeys.vue'
@@ -18,13 +26,18 @@ type Context = {
   preferAdb: boolean
   preview: MaaFWInterfacePreviewData | null
 }
-const panel = usePanel()
-const { t, error, status, disabled, working, config, target } = panel
+
+const props = defineProps<{ panel: HostPluginPanelContext }>()
+const panel = usePanel(props.panel)
+const { t, error, disabled, working, config } = panel
+
 const context = shallowRef<Context>()
+const loadingContext = ref(true)
 const preview = computed(() => context.value?.preview ?? null)
 const controllers = computed(() => preview.value?.controllers ?? [])
 const supported = (type: string) => type === 'Adb' || type === 'Win32'
 const directControllers = computed(() => controllers.value.filter(item => supported(item.type)))
+
 function selectController(name: string) {
   return (
     directControllers.value.find(item => item.name === name) ??
@@ -34,6 +47,7 @@ function selectController(name: string) {
     directControllers.value[0]
   )
 }
+
 const controller = computed(() => selectController(String(config.value.Info?.Controller ?? '')))
 function resourcesFor(name: string) {
   return (
@@ -50,17 +64,32 @@ const importKeys = ref(false)
 const shellResult = shallowRef<MaaFWShellInstanceImportItem[]>([])
 const packageCandidates = ref<string[]>([])
 
+const projectSubtitle = computed(() => {
+  const project = preview.value?.project
+  return [project?.version, project?.description]
+    .map(value => value?.trim())
+    .filter(Boolean)
+    .join(' · ')
+})
+
+const interfaceStatsText = computed(() => {
+  const data = preview.value
+  if (!data) return ''
+  return `${t('queue')} ${data.tasks.length} · ${t('presets')} ${data.presets.length} · ${t('controller')} ${data.controllers.length} · ${t('resource')} ${data.resources.length}`
+})
+
 async function reload() {
   context.value = await panel.request<Context>('GET')
 }
 
-onMounted(
-  () =>
-    void panel.run(async () => {
-      await panel.initialize()
-      await reload()
-    })
-)
+onMounted(async () => {
+  loadingContext.value = true
+  try {
+    await panel.run(reload)
+  } finally {
+    loadingContext.value = false
+  }
+})
 
 function importProject() {
   return panel.run(async () => {
@@ -85,7 +114,7 @@ function importProject() {
         changes.push({ group: 'Info', field: 'Name', value: name })
       await panel.save(changes)
     }
-    status.value = result.changed ? 'imported' : 'unchangedSource'
+    panel.announce(result.changed ? 'imported' : 'unchangedSource')
   })
 }
 
@@ -97,12 +126,14 @@ function action(suffix: string, body?: object) {
       body
     )
     await reload()
-    status.value =
+    panel.announce(
       result.message || result.outcome || (result.changed ? 'synced' : 'unchangedSource')
+    )
   })
 }
 
-function changeController(name: string) {
+function changeController(value: unknown) {
+  const name = typeof value === 'string' ? value : ''
   return panel.run(async () => {
     const changes = [{ group: 'Info', field: 'Controller', value: name }]
     const currentResource = config.value.Info?.Resource
@@ -116,6 +147,11 @@ function changeController(name: string) {
   })
 }
 
+function changeResource(value: unknown) {
+  const name = typeof value === 'string' ? value : ''
+  return panel.run(() => panel.saveField('Info', 'Resource', name))
+}
+
 function detectPackage() {
   return panel.run(async () => {
     const configured = config.value.Info?.Resource
@@ -127,7 +163,7 @@ function detectPackage() {
     )
     packageCandidates.value = result.candidates
     if (result.package) await panel.saveField('Game', 'PackageName', result.package)
-    else if (!result.candidates.length) status.value = 'packageMissing'
+    else if (!result.candidates.length) panel.announce('packageMissing', 'info')
   })
 }
 
@@ -163,192 +199,345 @@ function importShell() {
 </script>
 
 <template>
-  <p v-if="working" role="status">{{ t('working') }}</p>
-  <p v-if="error" role="alert" class="field-error">{{ error }}</p>
-  <p v-else-if="status" role="status">{{ t(status) }}</p>
-  <fieldset v-if="target" :disabled="disabled" class="stack">
-    <section class="card stack">
-      <h2>{{ t('project') }}</h2>
-      <div class="grid">
-        <ConfigField :panel="panel" group="Info" field="Name" />
-        <label
-          >{{ t('projectPath') }}
-          <span class="actions">
-            <input :value="context?.path" readonly />
-            <button type="button" @click.prevent="importProject">{{ t('importProject') }}</button>
-          </span>
-        </label>
-      </div>
-      <p v-if="preview">
-        {{ resolveMaaFWProjectName(preview.project) }} {{ preview.project.version }}
-      </p>
-      <div class="actions">
-        <button type="button" @click="panel.run(reload)">{{ t('refreshPreview') }}</button>
-        <button type="button" :disabled="!preview" @click="action('/sync')">
-          {{ t('syncProject') }}
-        </button>
-        <button type="button" :disabled="!preview" @click="action('/environment')">
-          {{ t('prepareEnvironment') }}
-        </button>
-      </div>
-      <ConfigField :panel="panel" group="Embedded" field="FollowSource" kind="toggle" />
-    </section>
+  <a-form layout="vertical" class="maafw-panel">
+    <a-alert
+      v-if="error"
+      type="error"
+      show-icon
+      closable
+      :message="error"
+      @close="error = ''"
+    />
 
-    <section v-if="preview" class="card stack">
-      <h2>{{ t('control') }}</h2>
-      <div class="grid">
-        <label
-          >{{ t('controller') }}
-          <select
-            :value="config.Info?.Controller"
-            @change="changeController(selection($event).value)"
-          >
-            <option value="">{{ t('automatic') }}</option>
-            <option
-              v-for="item in controllers"
-              :key="item.name"
-              :value="item.name"
-              :disabled="!supported(item.type)"
-            >
-              {{ item.label || item.name }} · {{ item.type }}
-              {{ supported(item.type) ? '' : t('unsupportedController') }}
-            </option>
-          </select>
-        </label>
-        <label
-          >{{ t('resource') }}
-          <select
-            :value="config.Info?.Resource"
-            @change="panel.run(() => panel.saveField('Info', 'Resource', selection($event).value))"
-          >
-            <option value="">{{ t('automatic') }}</option>
-            <option v-for="item in resources" :key="item.name" :value="item.name">
-              {{ item.label || item.name }}
-            </option>
-          </select>
-        </label>
-      </div>
-      <details v-if="!controller || controller.type === 'Adb'">
-        <summary>ADB</summary>
-        <div class="grid">
-          <ConfigField :panel="panel" group="Device" field="AdbAddress" />
-          <ConfigField :panel="panel" group="Device" field="AdbPath" kind="file" />
-          <ConfigField :panel="panel" group="Game" field="PackageName" />
-          <div class="actions">
-            <button type="button" @click="detectPackage">{{ t('detectPackage') }}</button>
-            <select
-              v-if="packageCandidates.length > 1"
-              :aria-label="t('PackageName')"
-              value=""
-              @change="
-                panel.run(() => panel.saveField('Game', 'PackageName', selection($event).value))
-              "
-            >
-              <option value="" disabled>{{ t('PackageName') }}</option>
-              <option v-for="name in packageCandidates" :key="name">{{ name }}</option>
-            </select>
+    <SectionCard variant="plain" :title="t('project')">
+      <a-row :gutter="24">
+        <a-col :xs="24" :md="preview || context?.path ? 8 : 24">
+          <ConfigField :panel="panel" group="Info" field="Name" />
+        </a-col>
+        <a-col v-if="preview || context?.path" :xs="24" :md="16">
+          <a-form-item>
+            <template #label>
+              <span class="maafw-form-label">{{ t('projectPath') }}</span>
+            </template>
+            <a-input-group compact class="maafw-path-group">
+              <a-input :value="context?.path ?? ''" size="large" readonly />
+              <a-button
+                size="large"
+                class="maafw-path-btn"
+                :disabled="disabled"
+                :loading="working"
+                @click="importProject"
+              >
+                <template #icon><FolderOpenOutlined /></template>
+                {{ t('importProject') }}
+              </a-button>
+            </a-input-group>
+          </a-form-item>
+        </a-col>
+      </a-row>
+
+      <div v-if="preview" class="maafw-project-summary">
+        <div class="maafw-project-head">
+          <div class="maafw-project-title-row">
+            <span class="maafw-project-title">{{ resolveMaaFWProjectName(preview.project) }}</span>
+            <span v-if="projectSubtitle" class="maafw-project-subtitle">{{ projectSubtitle }}</span>
           </div>
+          <span class="maafw-project-stats">{{ interfaceStatsText }}</span>
         </div>
-      </details>
-      <details v-if="!controller || desktop">
-        <summary>{{ t('desktop') }}</summary>
-        <div class="grid">
-          <ConfigField
-            :panel="panel"
-            group="Game"
-            field="LaunchMode"
-            kind="select"
-            :choices="['DirectExe', 'URL', 'AttachOnly']"
-          />
-          <ConfigField :panel="panel" group="Game" field="LaunchPath" kind="file" />
-          <ConfigField
-            v-if="config.Game?.LaunchMode === 'DirectExe'"
-            :panel="panel"
-            group="Game"
-            field="Arguments"
-          />
-          <ConfigField
-            v-if="config.Game?.LaunchMode === 'URL'"
-            :panel="panel"
-            group="Game"
-            field="URL"
-          />
-          <template v-if="config.Game?.LaunchMode === 'AttachOnly'">
-            <ConfigField :panel="panel" group="Game" field="LauncherPath" kind="file" />
+        <a-space wrap>
+          <a-button size="small" :disabled="disabled" :loading="working" @click="panel.run(reload)">
+            <template #icon><ReloadOutlined /></template>
+            {{ t('refreshPreview') }}
+          </a-button>
+          <a-button size="small" :disabled="disabled" :loading="working" @click="action('/sync')">
+            <template #icon><SyncOutlined /></template>
+            {{ t('syncProject') }}
+          </a-button>
+          <a-button
+            size="small"
+            :disabled="disabled"
+            :loading="working"
+            @click="action('/environment')"
+          >
+            <template #icon><ToolOutlined /></template>
+            {{ t('prepareEnvironment') }}
+          </a-button>
+        </a-space>
+      </div>
+
+      <div v-else-if="!loadingContext" class="maafw-guide-card">
+        <FolderOpenOutlined class="maafw-guide-icon" aria-hidden="true" />
+        <h4>{{ t('project') }}</h4>
+        <p>{{ t('sourceHint') }}</p>
+        <a-button type="primary" :disabled="disabled" :loading="working" @click="importProject">
+          <template #icon><FolderOpenOutlined /></template>
+          {{ t('importProject') }}
+        </a-button>
+      </div>
+
+      <div v-if="preview" class="maafw-inline-switch">
+        <a-switch
+          :checked="config.Embedded?.FollowSource === true"
+          :disabled="disabled"
+          @change="
+            (checked: boolean | string | number) =>
+              panel.run(() => panel.saveField('Embedded', 'FollowSource', Boolean(checked)))
+          "
+        />
+        <span class="maafw-form-label">{{ t('FollowSource') }}</span>
+      </div>
+    </SectionCard>
+
+    <SectionCard v-if="preview" variant="plain" :title="t('control')">
+      <a-row :gutter="24">
+        <a-col :xs="24" :md="12">
+          <a-form-item>
+            <template #label>
+              <span class="maafw-form-label">{{ t('controller') }}</span>
+            </template>
+            <a-select
+              size="large"
+              :value="config.Info?.Controller ? String(config.Info.Controller) : undefined"
+              :placeholder="t('automatic')"
+              allow-clear
+              :disabled="disabled"
+              style="width: 100%"
+              @change="changeController"
+            >
+              <a-select-option
+                v-for="item in controllers"
+                :key="item.name"
+                :value="item.name"
+                :disabled="!supported(item.type)"
+              >
+                {{ item.label || item.name }} · {{ item.type }}
+                <span v-if="!supported(item.type)"> ({{ t('unsupportedController') }})</span>
+              </a-select-option>
+            </a-select>
+          </a-form-item>
+        </a-col>
+        <a-col :xs="24" :md="12">
+          <a-form-item>
+            <template #label>
+              <span class="maafw-form-label">{{ t('resource') }}</span>
+            </template>
+            <a-select
+              size="large"
+              :value="config.Info?.Resource ? String(config.Info.Resource) : undefined"
+              :placeholder="t('automatic')"
+              allow-clear
+              :disabled="disabled"
+              style="width: 100%"
+              @change="changeResource"
+            >
+              <a-select-option v-for="item in resources" :key="item.name" :value="item.name">
+                {{ item.label || item.name }}
+              </a-select-option>
+            </a-select>
+          </a-form-item>
+        </a-col>
+
+        <template v-if="!controller || controller.type === 'Adb'">
+          <a-col :xs="24" :md="12">
+            <ConfigField :panel="panel" group="Device" field="AdbAddress" />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <ConfigField :panel="panel" group="Device" field="AdbPath" kind="file" />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <a-form-item>
+              <template #label>
+                <span class="maafw-form-label">{{ t('PackageName') }}</span>
+              </template>
+              <a-input-group compact class="maafw-path-group">
+                <a-input
+                  size="large"
+                  :value="String(config.Game?.PackageName ?? '')"
+                  :disabled="disabled"
+                  allow-clear
+                  @change="
+                    (e: Event) => {
+                      const val = (e.target as HTMLInputElement).value
+                      if (!val) void panel.run(() => panel.saveField('Game', 'PackageName', ''))
+                    }
+                  "
+                  @blur="
+                    (e: FocusEvent) =>
+                      panel.run(() =>
+                        panel.saveField('Game', 'PackageName', (e.target as HTMLInputElement).value)
+                      )
+                  "
+                />
+                <a-button
+                  size="large"
+                  class="maafw-path-btn"
+                  :disabled="disabled"
+                  :loading="working"
+                  @click="detectPackage"
+                >
+                  <template #icon><SearchOutlined /></template>
+                  {{ t('detectPackage') }}
+                </a-button>
+              </a-input-group>
+              <a-select
+                v-if="packageCandidates.length > 1"
+                size="large"
+                :placeholder="t('PackageName')"
+                :disabled="disabled"
+                style="width: 100%; margin-top: 8px"
+                @change="
+                  (val: unknown) =>
+                    panel.run(() => panel.saveField('Game', 'PackageName', String(val ?? '')))
+                "
+              >
+                <a-select-option v-for="name in packageCandidates" :key="name" :value="name">
+                  {{ name }}
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <ConfigField :panel="panel" group="Game" field="WaitTime" kind="number" :min="0" :max="9999" />
+          </a-col>
+        </template>
+
+        <template v-else-if="desktop">
+          <a-col :xs="24" :md="12">
             <ConfigField
               :panel="panel"
               group="Game"
-              field="CloseMode"
+              field="LaunchMode"
               kind="select"
-              :choices="['Script', 'OnFailure', 'Always']"
+              :choices="['DirectExe', 'URL', 'AttachOnly']"
             />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <ConfigField :panel="panel" group="Game" field="LaunchPath" kind="file" />
+          </a-col>
+          <a-col v-if="config.Game?.LaunchMode === 'DirectExe'" :xs="24" :md="12">
+            <ConfigField :panel="panel" group="Game" field="Arguments" />
+          </a-col>
+          <a-col v-if="config.Game?.LaunchMode === 'URL'" :xs="24" :md="12">
+            <ConfigField :panel="panel" group="Game" field="URL" />
+          </a-col>
+          <template v-if="config.Game?.LaunchMode === 'AttachOnly'">
+            <a-col :xs="24" :md="12">
+              <ConfigField :panel="panel" group="Game" field="LauncherPath" kind="file" />
+            </a-col>
+            <a-col :xs="24" :md="12">
+              <ConfigField
+                :panel="panel"
+                group="Game"
+                field="CloseMode"
+                kind="select"
+                :choices="['Script', 'OnFailure', 'Always']"
+              />
+            </a-col>
           </template>
-          <ConfigField
-            v-else
-            :panel="panel"
-            group="Game"
-            field="UnityResolution"
-            kind="select"
-            :choices="['Off', '1920x1080', '1280x720']"
-          />
-          <ConfigField :panel="panel" group="Device" field="HWnd" kind="number" :min="0" />
-        </div>
-      </details>
-      <ConfigField
-        :panel="panel"
-        group="Game"
-        field="WaitTime"
-        kind="number"
-        :min="0"
-        :max="9999"
-      />
-      <ScriptHotkeys
-        v-if="controller?.type === 'Win32'"
-        :panel="panel"
-        :preview="preview"
-        :controller="controller.name"
-        :resource="String(config.Info?.Resource || resources[0]?.name || '')"
-      />
-    </section>
+          <a-col v-else :xs="24" :md="12">
+            <ConfigField
+              :panel="panel"
+              group="Game"
+              field="UnityResolution"
+              kind="select"
+              :choices="['Off', '1920x1080', '1280x720']"
+            />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <ConfigField :panel="panel" group="Device" field="HWnd" kind="number" :min="0" />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <ConfigField :panel="panel" group="Game" field="WaitTime" kind="number" :min="0" :max="9999" />
+          </a-col>
+          <a-col :xs="24" :md="12">
+            <ScriptHotkeys
+              :panel="panel"
+              :preview="preview"
+              :controller="controller.name"
+              :resource="String(config.Info?.Resource || resources[0]?.name || '')"
+            />
+          </a-col>
+        </template>
+      </a-row>
+    </SectionCard>
 
     <ScriptRun :panel="panel" :preview="preview" />
 
-    <section v-if="preview" class="card stack">
-      <h2>{{ t('update') }}</h2>
-      <div class="actions">
-        <button type="button" @click="action('/update', { action: 'check' })">
+    <SectionCard v-if="preview" variant="plain" :title="t('update')">
+      <a-space wrap>
+        <a-button :disabled="disabled" :loading="working" @click="action('/update', { action: 'check' })">
           {{ t('checkUpdate') }}
-        </button>
-        <button type="button" @click="action('/update', { action: 'apply' })">
+        </a-button>
+        <a-button
+          type="primary"
+          :disabled="disabled"
+          :loading="working"
+          @click="action('/update', { action: 'apply' })"
+        >
           {{ t('applyUpdate') }}
-        </button>
-      </div>
-    </section>
-    <section v-if="preview" class="card stack">
-      <h2>{{ t('shellImport') }}</h2>
-      <div class="actions">
-        <button type="button" @click="scanShell">{{ t('scanShell') }}</button>
-        <button type="button" :disabled="!picked.length" @click="importShell">
+        </a-button>
+      </a-space>
+    </SectionCard>
+
+    <SectionCard v-if="preview" variant="plain" :title="t('shellImport')">
+      <a-space wrap style="margin-bottom: 12px">
+        <a-button :disabled="disabled" :loading="working" @click="scanShell">
+          <template #icon><SearchOutlined /></template>
+          {{ t('scanShell') }}
+        </a-button>
+        <a-button
+          type="primary"
+          :disabled="disabled || !picked.length"
+          :loading="working"
+          @click="importShell"
+        >
           {{ t('importUsers') }}
-        </button>
+        </a-button>
+      </a-space>
+
+      <a-alert v-if="shell?.length === 0" type="info" show-icon :message="t('noShell')" />
+
+      <div v-if="shell?.length" class="maafw-shell-list">
+        <a-checkbox-group v-model:value="picked" :disabled="disabled" class="maafw-shell-checks">
+          <a-checkbox v-for="item in shell" :key="item.id" :value="item.id">
+            {{ item.userName }} · {{ item.source }} ({{ item.taskCount ?? 0 }})
+          </a-checkbox>
+        </a-checkbox-group>
+        <a-checkbox v-model:checked="importKeys" :disabled="disabled">
+          {{ t('importHotkeys') }}
+        </a-checkbox>
       </div>
-      <p v-if="shell?.length === 0">{{ t('noShell') }}</p>
-      <div v-if="shell?.length" class="checks">
-        <label v-for="item in shell" :key="item.id">
-          <input v-model="picked" type="checkbox" :value="item.id" />
-          {{ item.userName }} · {{ item.source }} ({{ item.taskCount ?? 0 }})
-        </label>
-        <label><input v-model="importKeys" type="checkbox" />{{ t('importHotkeys') }}</label>
+
+      <div v-if="shellResult.length" class="maafw-shell-results">
+        <a-alert
+          v-for="item in shellResult"
+          :key="item.instanceId"
+          :type="item.success ? 'success' : 'error'"
+          show-icon
+          :message="`${item.name || item.instanceName} · ${item.success ? item.importedTaskCount : item.error}${item.skipped?.length ? ` · ${t('skipped')} ${item.skipped.join('、')}` : ''}`"
+        />
       </div>
-      <p
-        v-for="item in shellResult"
-        :key="item.instanceId"
-        :class="{ 'field-error': !item.success }"
-      >
-        {{ item.name || item.instanceName }} ·
-        {{ item.success ? item.importedTaskCount : item.error }}
-        <span v-if="item.skipped?.length"> · {{ t('skipped') }} {{ item.skipped.join('、') }}</span>
-      </p>
-    </section>
-  </fieldset>
+    </SectionCard>
+  </a-form>
 </template>
+
+<style scoped>
+.maafw-shell-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.maafw-shell-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.maafw-shell-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+</style>

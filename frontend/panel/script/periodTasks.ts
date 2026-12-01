@@ -10,12 +10,12 @@ export const isPretaskTask = (task: MaaFWTaskInfo): boolean =>
 export const PERIOD_KEYS = ['DailyOnceTasks', 'WeeklyOnceTasks', 'MonthlyOnceTasks'] as const
 export type PeriodKey = (typeof PERIOD_KEYS)[number]
 
-/** 周期跳过下拉的选项：去掉 pretask 伪任务，有 label 时带上任务名 */
+/** 周期跳过下拉的选项：去掉 pretask 伪任务，label 与 name 不同时才拼括号 */
 export const buildPeriodTaskOptions = (tasks: MaaFWTaskInfo[]) =>
   tasks
     .filter(task => !isPretaskTask(task))
     .map(task => ({
-      label: task.label ? `${task.label}（${task.name}）` : task.name,
+      label: task.label && task.label !== task.name ? `${task.label}（${task.name}）` : task.name,
       value: task.name,
     }))
 

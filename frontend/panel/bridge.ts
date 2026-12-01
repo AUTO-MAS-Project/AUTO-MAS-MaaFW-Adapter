@@ -1,88 +1,89 @@
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, type ComputedRef } from 'vue'
 import locale from '../../src/maafw_adapter/i18n/zh-CN.json'
 
-type Value = string | number | boolean | null
-type Config = Record<string, Record<string, Value>>
-type Snapshot = { config: Config }
-type Target = { kind: 'script' | 'setup' | 'user'; scriptId: string; userId: string | null }
-type State = { locale: string; i18nRevision: number; locked: boolean; busy: boolean }
-type Method = 'GET' | 'POST' | 'PUT'
-type Change = { group: string; field: string; value: Value }
-type Reply<T> = {
+export type Value = string | number | boolean | null
+export type Config = Record<string, Record<string, Value>>
+export type Target = {
+  kind: 'script' | 'setup' | 'user' | 'plan' | 'settings' | 'notification' | 'tools'
+  scriptId: string | null
+  userId: string | null
+  planId: string | null
+  configUid: string
+}
+export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'
+export type Change = { group: string; field: string; value: Value }
+export type Reply<T> = {
   ok: boolean
   status: number
   data: T & { code?: number; message?: string; detail?: string }
 }
 
-declare function connectPanel(): {
-  getContext(): Promise<State & Snapshot & { target: Target }>
-  translate(keys: string[]): Promise<{ messages: Record<string, string> }>
-  request<T>(method: Method, path: string, body?: unknown): Promise<Reply<T>>
-  saveConfig(changes: Change[], phase: 'commit'): Promise<{ ok: boolean; message?: string }>
-  pickPath(options: {
+export interface HostPluginPanelContext {
+  readonly target: Target
+  readonly surface: Target['kind']
+  readonly locale: ComputedRef<string>
+  readonly locked: ComputedRef<boolean>
+  readonly busy: ComputedRef<boolean>
+  readonly values: ComputedRef<Config>
+  readonly fieldErrors: ComputedRef<Record<string, string>>
+  readonly configRevision: ComputedRef<number>
+  t: (key: string, params?: Record<string, unknown>) => string
+  request: (method: string, path: string, body?: unknown) => Promise<Reply<unknown>>
+  saveConfig: (
+    changes: Change[],
+    phase?: 'draft' | 'commit'
+  ) => Promise<{ ok: boolean; code?: string; message?: string }>
+  pickPath: (options: {
     mode: 'file' | 'folder'
+    title?: string
     defaultPath?: string
-  }): Promise<{ path: string | null }>
-  confirm(options: { message: string; danger?: boolean }): Promise<{ confirmed: boolean }>
-  onConfigReloaded(callback: (snapshot: Snapshot) => void): void
-  onStateChange(callback: (state: State) => void): void
+  }) => Promise<{ cancelled?: boolean; path?: string | null; ok?: boolean; code?: string }>
+  confirm: (options: {
+    title?: string
+    message: string
+    danger?: boolean
+  }) => Promise<{ confirmed: boolean }>
+  notify: (severity: 'info' | 'success' | 'warning' | 'error', message: string) => void
+  onConfigReloaded: (listener: (revision: number) => void) => () => void
 }
 
 const prefix = 'plugins.maafw_adapter.'
-const labels = Object.keys(locale).filter(key => key.startsWith(prefix + 'panel.'))
-const translationKeys = labels.map(key => key.slice(prefix.length))
 
-export function usePanel() {
-  const panel = connectPanel()
-  const config = shallowRef<Config>({})
-  const state = shallowRef<State>()
-  const target = shallowRef<Target>()
-  const messages = shallowRef<Record<string, string>>({})
+export function usePanel(host: HostPluginPanelContext) {
   const working = ref(false)
   const error = ref('')
   const status = ref('')
-  const disabled = computed(
-    () => !state.value || state.value.locked || state.value.busy || working.value
-  )
-  let translationVersion = 0
 
-  function t(key: string) {
+  const config = computed<Config>(() => host.values.value ?? {})
+  const localeCode = computed(() => host.locale.value)
+  const target = computed(() => host.target)
+  const disabled = computed(() => host.locked.value || host.busy.value || working.value)
+
+  function t(key: string, params: Record<string, string | number> = {}) {
+    // 依赖 localeCode 保证语言切换时响应式刷新
+    void localeCode.value
     const full = 'panel.' + key
-    return messages.value[full] ?? (locale as Record<string, string>)[prefix + full] ?? key
-  }
-
-  async function applyState(next: State) {
-    const previous = state.value
-    state.value = next
-    if (previous?.locale === next.locale && previous.i18nRevision === next.i18nRevision) return
-    const version = ++translationVersion
-    const { messages: translated } = await panel.translate(translationKeys)
-    if (version === translationVersion) {
-      messages.value = translated
-      document.documentElement.lang = next.locale
-    }
+    const translated = host.t(full, Object.keys(params).length ? params : undefined)
+    if (translated && translated !== full) return translated
+    const fallback = (locale as Record<string, string>)[prefix + full] ?? key
+    return fallback.replace(/\{(\w+)\}/g, (token, name) => String(params[name] ?? token))
   }
 
   function report(cause: unknown) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    const message = cause instanceof Error ? cause.message : String(cause)
+    error.value = message
+    host.notify('error', message)
   }
 
-  async function initialize() {
-    const initial = await panel.getContext()
-    target.value = initial.target
-    config.value = initial.config
-    panel.onConfigReloaded(next => {
-      config.value = next.config
-    })
-    panel.onStateChange(next => void applyState(next).catch(report))
-    await applyState(initial)
+  function announce(messageKeyOrText: string, severity: 'success' | 'info' = 'success') {
+    status.value = messageKeyOrText
+    host.notify(severity, t(messageKeyOrText))
   }
 
   async function run(operation: () => Promise<void>) {
     if (working.value) return
     working.value = true
     error.value = ''
-    status.value = ''
     try {
       await operation()
     } catch (cause) {
@@ -93,19 +94,23 @@ export function usePanel() {
   }
 
   async function request<T>(method: Method, suffix = '', body?: unknown): Promise<T> {
-    const { scriptId, userId } = target.value!
+    const { scriptId, userId } = host.target
     const path = userId ? `user/${scriptId}/${userId}` : `script/${scriptId}`
-    const { ok, status, data } = await panel.request<T>(method, `/editor/${path}${suffix}`, body)
+    const { ok, status: httpStatus, data } = (await host.request(
+      method,
+      `/editor/${path}${suffix}`,
+      body
+    )) as Reply<T>
     if (!ok || (data?.code !== undefined && data.code !== 200)) {
       const message = data?.message || data?.detail
-      throw new Error(typeof message === 'string' ? message : `HTTP ${status}`)
+      throw new Error(typeof message === 'string' ? message : `HTTP ${httpStatus}`)
     }
     return data
   }
 
   async function save(changes: Change[]) {
-    const result = await panel.saveConfig(changes, 'commit')
-    if (!result.ok) throw new Error(result.message)
+    const result = await host.saveConfig(changes, 'commit')
+    if (!result.ok) throw new Error(result.message || '保存失败')
   }
 
   function saveField(group: string, field: string, value: Value) {
@@ -116,27 +121,35 @@ export function usePanel() {
     return config.value[group]?.[field]
   }
 
+  function fieldError(group: string, field: string) {
+    return host.fieldErrors.value[`${group}.${field}`]
+  }
+
   async function pickPath(mode: 'file' | 'folder', defaultPath?: string) {
-    return (await panel.pickPath({ mode, defaultPath })).path
+    const reply = await host.pickPath({ mode, defaultPath })
+    return reply.path ?? null
   }
 
   async function confirm(message: string, danger = false) {
-    return (await panel.confirm({ message, danger })).confirmed
+    return (await host.confirm({ message, danger })).confirmed
   }
 
   return {
+    host,
     config,
+    locale: localeCode,
     target,
     disabled,
     working,
     error,
     status,
     t,
-    initialize,
+    announce,
     request,
     save,
     saveField,
     value,
+    fieldError,
     pickPath,
     confirm,
     run,
@@ -144,6 +157,3 @@ export function usePanel() {
 }
 
 export type Panel = ReturnType<typeof usePanel>
-
-export const input = (event: Event) => event.target as HTMLInputElement
-export const selection = (event: Event) => event.target as HTMLSelectElement

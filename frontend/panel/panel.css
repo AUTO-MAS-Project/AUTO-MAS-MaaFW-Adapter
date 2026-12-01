@@ -1,161 +1,146 @@
-#app,
-.stack {
-  display: grid;
-  gap: 12px;
-}
-
-.actions,
-.checks,
-.queue-row {
+.maafw-panel {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.queue-row > strong,
-.actions > input {
-  flex: 1;
-  min-width: 8rem;
+.maafw-panel .ant-form-item {
+  margin-bottom: 16px;
 }
 
-.queue-row > strong {
-  overflow-wrap: anywhere;
+/* 对齐 v5.10.0-beta.1：避免 SectionCard 默认 12px 压扁 large 控件与多选标签 */
+.maafw-panel :is(.ant-select-lg, .ant-input-lg, .ant-input-number-lg, .ant-btn-lg) {
+  font-size: 14px;
 }
 
-.checks > label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 400;
+.maafw-panel .ant-input-number-lg {
+  border-radius: 8px;
 }
 
-button {
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--mas-border, GrayText);
-  border-radius: var(--mas-radius, 6px);
-  color: inherit;
-  background: var(--mas-bg-elevated, Canvas);
-  font: inherit;
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-
-details > .stack,
-details > .grid {
-  margin-block-start: 12px;
-}
-
-p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-ol {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding-inline-start: 24px;
-}
-
-.task-select > select {
-  flex: 1;
-  min-width: 12rem;
-}
-
-/* 「添加任务」：收起时是一个输入框样的按钮；展开后搜索框在正中，候选任务围着它转圈 */
-.add-task-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 220px;
-  color: var(--mas-text-secondary, GrayText);
-  text-align: start;
-}
-
-.add-task-trigger:hover:not(:disabled) {
-  border-color: var(--mas-primary, Highlight);
-}
-
-.add-task-menu {
-  overflow-x: auto;
-  padding: 4px 0;
-}
-
-.add-task-canvas {
-  position: relative;
-  margin-inline: auto;
-}
-
-.add-task-search {
-  position: absolute;
-  box-sizing: border-box;
-  padding: 0 10px;
-  border: 1px solid var(--mas-primary, Highlight);
-  border-radius: var(--mas-radius, 6px);
-  color: inherit;
-  background: var(--mas-bg-base, Canvas);
-  font: inherit;
-  outline: 2px solid color-mix(in srgb, var(--mas-primary, Highlight) 25%, transparent);
-}
-
-.add-task-item {
-  position: absolute;
-  box-sizing: border-box;
-  display: flex;
+.maafw-form-label {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 0;
-  padding: 0 8px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.maafw-help-icon {
+  color: var(--ant-color-text-tertiary);
+  font-size: 14px;
+}
+
+/* v5.10.0-beta.1 路径/摘要统一边框拼接控件 */
+.maafw-path-group {
+  display: flex !important;
+  width: 100%;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 8px;
   overflow: hidden;
-  font-size: 13px;
+}
+
+.maafw-path-group .ant-input,
+.maafw-path-group .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 0;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.maafw-path-btn {
+  flex: 0 0 auto;
+  border: none !important;
+  border-left: 1px solid var(--ant-color-border-secondary) !important;
+  border-radius: 0 !important;
+  background: var(--ant-color-primary-bg) !important;
+  color: var(--ant-color-primary) !important;
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.add-task-item.column {
-  writing-mode: vertical-rl;
-  padding: 8px 0;
+.maafw-path-btn:disabled,
+.maafw-path-btn.ant-btn-disabled {
+  background: var(--ant-color-fill-tertiary) !important;
+  color: var(--ant-color-text-disabled) !important;
+  cursor: not-allowed;
 }
 
-.add-task-item:hover:not(:disabled),
-.add-task-item:focus-visible {
-  border-color: var(--mas-primary, Highlight);
+.maafw-guide-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 480px;
+  margin: 8px auto 12px;
+  padding: 28px 24px;
+  border: 1px dashed var(--ant-color-border);
+  border-radius: 8px;
+  background: var(--ant-color-fill-quaternary);
+  text-align: center;
 }
 
-.add-task-item.pretask {
-  border-color: color-mix(in srgb, #9b6be8 60%, transparent);
+.maafw-guide-icon {
+  color: var(--ant-color-primary);
+  font-size: 48px;
 }
 
-.add-task-item.miss {
-  opacity: 0.2;
+.maafw-guide-card h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ant-color-text);
 }
 
-.add-task-no {
-  flex: none;
-  color: var(--mas-text-secondary, GrayText);
-  font-size: 10px;
-  writing-mode: horizontal-tb;
+.maafw-guide-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ant-color-text-secondary);
 }
 
-.add-task-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.maafw-project-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 6px 0 14px;
 }
 
-.queue-editor {
-  margin-block-start: 8px;
-  padding: 12px;
-  border: 1px solid var(--mas-border, GrayText);
-  border-radius: var(--mas-radius, 6px);
+.maafw-inline-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.maafw-project-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.maafw-project-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.maafw-project-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ant-color-text);
+}
+
+.maafw-project-subtitle {
+  font-size: 13px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.maafw-project-stats {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
 }
