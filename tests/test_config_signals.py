@@ -1,15 +1,23 @@
 """托管复制与删除经共享集合信号管理 MaaFW 项目视图。"""
 
+import json
+from shutil import copy2
 from types import SimpleNamespace
 
 import pytest
 from app.config import config_manager
 from app.core import Config
 from maafw_adapter_kit.config_signals import bind_config_signals
+from maafw_adapter_kit.default_snapshot import is_empty_task_snapshot
 from maafw_adapter_kit.services import PROJECT_SCRIPT_CLONED, PROJECT_SCRIPT_REMOVED
+from maafw_native.layout import view_dir
+from maafw_project_update.api import embedded
+from maafw_project_update.host import owners
+from maafw_project_update.host.owner_services import ServiceOwnerEntry
 from test_ui import mount_frontend
 
 from maafw_adapter.config import MaaFWConfig, MaaFWUserConfig
+from maafw_adapter.plugin import OWNER_NAME, OWNER_SERVICE
 
 
 @pytest.mark.asyncio
@@ -65,3 +73,79 @@ async def test_project_copy_and_cleanup_follow_config_commit(monkeypatch):
         assert projects == set()
     finally:
         disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["reimport", "reuse"])
+async def test_same_source_project_fills_empty_account_queue(
+    monkeypatch, tmp_path, operation
+):
+    """来源路径未变时，经属主服务在导入返回前保存项目默认任务。"""
+    host = tmp_path / "host"
+    host.mkdir()
+    monkeypatch.chdir(host)
+    source = tmp_path / "source"
+    source.mkdir()
+    interface = source / "interface.json"
+    interface.write_text(
+        json.dumps(
+            {
+                "interface_version": 2,
+                "name": "TestProject",
+                "task": [{"name": "Daily", "entry": "Daily", "default_check": True}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    await mount_frontend(monkeypatch)
+    record = Config.plugin_registry.by_name(OWNER_NAME)
+    assert record is not None and record._plugin is not None
+    adapter = record._plugin
+    services = {
+        name: getattr(adapter, method)
+        for name, method in adapter.provides_services.items()
+    }
+    owner = ServiceOwnerEntry(OWNER_NAME, OWNER_SERVICE, services)
+    monkeypatch.setitem(owners._OWNERS, OWNER_NAME, lambda: owner)
+
+    def materialize(script_id):
+        view = view_dir(script_id)
+        view.mkdir(parents=True)
+        copy2(interface, view / interface.name)
+
+    def import_project(script_id, source_path, **_kwargs):
+        assert source_path == str(source)
+        materialize(script_id)
+        return {
+            "report": {},
+            "sourceVersion": "1.0.0",
+            "importedAt": "2026-01-01T00:00:00+00:00",
+        }
+
+    def clone_project(_source_id, target_id, **_kwargs):
+        materialize(target_id)
+        return True
+
+    monkeypatch.setattr(embedded, "import_embedded_project", import_project)
+    monkeypatch.setattr(embedded, "clone_embedded_copy", clone_project)
+    script_uid, script = await Config.add_script(
+        "MaaFW", payload={"Info": {"Path": str(source)}}
+    )
+    script_id = str(script_uid)
+    user_uid, user = await Config.add_user(script_id)
+    assert is_empty_task_snapshot(user.Task.TaskSnapshot)
+
+    if operation == "reimport":
+        reply = await embedded.reimport_embedded(script_id, str(source))
+    else:
+        source_uid, _ = await Config.add_script(
+            "MaaFW", payload={"Info": {"Path": str(source)}}
+        )
+        reply = await embedded.clone_embedded(script_id, str(source_uid))
+
+    assert reply.code == 200, reply.message
+    assert str(script.Info.Path) == str(source)
+    _, accounts = await Config.get_user(script_id, str(user_uid))
+    snapshot = json.loads(accounts[str(user_uid)]["Task"]["TaskSnapshot"])
+    assert snapshot["taskOrder"] == ["Daily"]
+    assert snapshot["taskChecked"] == {"Daily": True}
