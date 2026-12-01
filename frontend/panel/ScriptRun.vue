@@ -18,6 +18,10 @@ const { panel, preview } = defineProps<{
 }>()
 const { t } = panel
 const taskOptions = computed(() => buildPeriodTaskOptions(preview?.tasks ?? []))
+// 新宿主把这三个字段交给声明式表单，旧宿主仍将它们交给面板。
+const legacyPeriodFields = computed(() =>
+  PERIOD_KEYS.filter(field => Object.hasOwn(panel.config.value.Run ?? {}, field)),
+)
 const limits = computed(() => parseTaskLimitOverrides(panel.value('Run', 'TaskTimeLimitOverrides')))
 const fixedLimits = ['ProxyTimesLimit', 'RunTimesLimit', 'RunTimeLimit', 'TaskTimeLimit']
 
@@ -58,12 +62,12 @@ function updateLimit(name: string, event: Event) {
       />
       <ConfigField :panel="panel" group="Run" field="LoopGuard" kind="toggle" />
     </div>
-    <details v-if="taskOptions.length">
+    <details v-if="taskOptions.length && legacyPeriodFields.length">
       <summary>{{ t('periodTasks') }}</summary>
       <div class="grid">
-        <label v-for="field in PERIOD_KEYS" :key="field">
+        <label v-for="field in legacyPeriodFields" :key="field">
           {{ t(field) }}
-          <select multiple @change="updatePeriod(field, $event)">
+          <select multiple :disabled="panel.disabled.value" @change="updatePeriod(field, $event)">
             <option
               v-for="item in taskOptions"
               :key="item.value"

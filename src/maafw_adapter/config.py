@@ -38,12 +38,14 @@ from datetime import datetime
 from pathlib import Path as NativePath
 from typing import Annotated, ClassVar, Literal
 
+import auto_mas_core
 from auto_mas_core import (
     DeclarativeBlock,
     HostBlock,
     PluginBlock,
     ScriptEntry,
     UserEntry,
+    select,
 )
 from auto_mas_core.host.config import (
     ConfigCollection,
@@ -78,6 +80,14 @@ from auto_mas_core.host.models_config_shared import (
     none_as,
 )
 from pydantic import Field
+
+HOST_PERIOD_TASKS = getattr(auto_mas_core, "DECLARATIVE_JSON_LISTS", False)
+PERIOD_TASK_FIELDS = ("DailyOnceTasks", "WeeklyOnceTasks", "MonthlyOnceTasks")
+PeriodTaskList = Annotated[
+    JsonListString,
+    select(option_source="period-tasks") if HOST_PERIOD_TASKS else None,
+    ui(format="json-list") if HOST_PERIOD_TASKS else None,
+]
 
 # 配置分组 ``Info`` / ``Notify`` 与 SDK 基类上同名的嵌套类重名（基类的字段是小写的 ``info``、
 # ``notify``），pydantic 每次建类都报「shadows an attribute in parent」。分组名就是落盘和接口里的键，
@@ -233,6 +243,11 @@ class MaaFWConfig(ScriptEntry):
     DEFAULT_TASK_TIME_LIMIT_OVERRIDES: ClassVar = "{ }"
     ui_blocks = (
         PluginBlock("script", fallback_groups=("Info", "Embedded", "Device", "Game", "Run")),
+        *(
+            (DeclarativeBlock(tuple(f"Run.{field}" for field in PERIOD_TASK_FIELDS)),)
+            if HOST_PERIOD_TASKS
+            else ()
+        ),
         HostBlock("game_binding"),
         DeclarativeBlock(("Update",)),
     )
@@ -404,7 +419,7 @@ class MaaFWConfig(ScriptEntry):
             default="main", description="单独启动托管时使用的 Windows 会话"
         )
 
-        DailyOnceTasks: JsonListString = Field(
+        DailyOnceTasks: PeriodTaskList = Field(
             default_factory=lambda: "[ ]",
             description="每天正常完成一次后，当天剩余时间跳过的 MaaFW 任务名列表",
         )
@@ -419,7 +434,7 @@ class MaaFWConfig(ScriptEntry):
             description="原地打转检测（默认开）。任务在短周期里反复执行同一串节点（周期 ≤ 8 步、每轮都有点击 / 滑动等物理动作）、识别结果又几乎不变时判定卡死：≥ 200 轮且持续 ≥ 10 分钟就停掉这个任务，收尾与单任务超时同一口径（截图、第一个任务或关键任务 结束本轮，其余记失败后继续）。判据见 tools/core/runner/loop_guard.py。 默认值双轨：新建托管取类默认开；既有托管配置里写着这个键的（用户可能动过）原样保留，配置里没有这个键的（从没保存过，肯定没动过）落到类默认，同样是开。",
         )
 
-        MonthlyOnceTasks: JsonListString = Field(
+        MonthlyOnceTasks: PeriodTaskList = Field(
             default_factory=lambda: "[ ]",
             description="每月正常完成一次后，本月剩余时间跳过的 MaaFW 任务名列表",
         )
@@ -449,7 +464,7 @@ class MaaFWConfig(ScriptEntry):
             description="按任务名覆盖的单任务时限（分钟），键是 MaaFW 任务名；值 0 表示该任务不限。 默认值由类属性 DEFAULT_TASK_TIME_LIMIT_OVERRIDES 决定（特调可内置几条）； 只在配置里没有这个键时生效，用户存过的值（含清空成 {}）原样保留。",
         )
 
-        WeeklyOnceTasks: JsonListString = Field(
+        WeeklyOnceTasks: PeriodTaskList = Field(
             default_factory=lambda: "[ ]",
             description="每周正常完成一次后，本周剩余时间跳过的 MaaFW 任务名列表",
         )

@@ -4,11 +4,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
 from app.api import plugin_router, scripts_router
-from app.api._config_editors import config_detail_ui
+from app.api._config_editors import config_editor_context
 from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
@@ -22,7 +23,8 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 import maafw_adapter
-from maafw_adapter.config import MaaFWConfig
+from maafw_adapter import panel_api
+from maafw_adapter.config import PERIOD_TASK_FIELDS, MaaFWConfig
 from maafw_adapter.plugin import Plugin as Adapter
 
 NAME = "maafw_adapter"
@@ -145,18 +147,17 @@ async def test_editor_blocks_and_scoped_routes(monkeypatch):
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
 
-    _, script_docs = await Config.get_script(script_id)
-    assert config_detail_ui(script, script_docs).blocks == [
+    assert config_editor_context(script).blocks == [
         PluginBlockOut(
             pageId="script",
             fallbackGroups=["Info", "Embedded", "Device", "Game", "Run"],
             mount=frontend.surface_mount(name=NAME, page="script"),
         ),
+        DeclarativeBlockOut(groups=[f"Run.{field}" for field in PERIOD_TASK_FIELDS]),
         HostBlockOut(name="game_binding"),
         DeclarativeBlockOut(groups=["Update"]),
     ]
-    _, user_docs = await Config.get_user(script_id, user_id)
-    ui = config_detail_ui(user, user_docs)
+    ui = config_editor_context(user)
     assert ui.blocks == [
         HostBlockOut(name="config_restore"),
         DeclarativeBlockOut(groups=["Info"]),
@@ -217,6 +218,70 @@ async def test_editor_blocks_and_scoped_routes(monkeypatch):
         assert (
             await client.post("/api/scripts/maafw/shell-instances", json={})
         ).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_period_task_options_and_locked_legacy_config(monkeypatch):
+    app, _ = await mount_frontend(monkeypatch)
+    script_uid, script = await Config.add_script("MaaFW")
+    script_id = str(script_uid)
+
+    async def preview(entry):
+        assert entry.uid == script_uid
+        return SimpleNamespace(
+            tasks=[
+                {"name": "Claim", "label": "Claim"},
+                {"name": "Daily", "label": "每日签到"},
+                {"name": "Prep", "entry": "MXU_PRETASK"},
+                {"name": "__MXU_PRETASK__Startup"},
+            ]
+        )
+
+    monkeypatch.setattr(panel_api, "_preview", preview)
+    initial = '[ "Daily", "OldTask" ]'
+    script.Run.DailyOnceTasks = initial
+    await script.commit()
+    field = "DailyOnceTasks"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        options_path = f"/api/plugin/{NAME}/options/period-tasks"
+        options = await client.get(options_path, params={"config_uid": script_id})
+        assert options.status_code == 200, options.text
+        assert options.json()["data"] == [
+            {"value": "Claim", "label": "Claim"},
+            {"value": "Daily", "label": "每日签到（Daily）"},
+        ]
+        ids = {"scriptId": script_id}
+
+        async def read():
+            result = await client.post("/api/scripts/get", json=ids)
+            body = result.json()
+            assert body["code"] == 200, result.text
+            return body["data"][script_id], body["editor"]
+
+        config, context = await read()
+        assert config["Run"][field] == initial
+        assert context["configUid"] == script_id
+        hint = next(item for item in config["ui"]["hints"]["Run"] if item["field"] == field)
+        assert hint["format"] == "json-list" and hint["option_source"] == "period-tasks"
+
+        changes = {**ids, "data": {"Run": {field: '["Claim","OldTask"]'}}}
+        result = await client.post("/api/scripts/update", json=changes)
+        assert result.json()["code"] == 200, result.text
+        config, _ = await read()
+        assert config["Run"][field] == '["Claim","OldTask"]'
+
+        ticket = await script.lock_s()
+        try:
+            _, context = await read()
+            assert context["locked"] is True
+            changes["data"]["Run"][field] = "[]"
+            result = await client.post("/api/scripts/update", json=changes)
+            assert result.json()["code"] == 409, result.text
+            config, _ = await read()
+            assert config["Run"][field] == '["Claim","OldTask"]'
+        finally:
+            await script.unlock(ticket)
 
 
 def test_wheel_contains_ui_and_locales(monkeypatch):

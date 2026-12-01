@@ -138,6 +138,25 @@ async def script_context(script: ScriptPanel):
     }
 
 
+@router.get("/options/period-tasks")
+async def period_task_options(config_uid: UUID):
+    """读取指定托管的周期任务候选项。"""
+    preview = await _preview(_script(config_uid))
+    options: dict[str, str] = {}
+    for task in preview.tasks if preview is not None else ():
+        name = task["name"]
+        if task.get("entry") == "MXU_PRETASK" or name.startswith("__MXU_PRETASK__"):
+            continue
+        label = task.get("label")
+        options.setdefault(name, f"{label}（{name}）" if label and label != name else name)
+    return {
+        "code": 200,
+        "status": "success",
+        "message": "ok",
+        "data": [{"value": name, "label": label} for name, label in options.items()],
+    }
+
+
 @router.get("/editor/user/{script_id}/{user_id}")
 async def user_context(script: UserPanel):
     return {
