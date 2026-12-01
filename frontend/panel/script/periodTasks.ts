@@ -15,7 +15,7 @@ export const buildPeriodTaskOptions = (tasks: MaaFWTaskInfo[]) =>
   tasks
     .filter(task => !isPretaskTask(task))
     .map(task => ({
-      label: task.label ? `${task.label}（${task.name}）` : task.name,
+      label: task.label && task.label !== task.name ? `${task.label}（${task.name}）` : task.name,
       value: task.name,
     }))
 
