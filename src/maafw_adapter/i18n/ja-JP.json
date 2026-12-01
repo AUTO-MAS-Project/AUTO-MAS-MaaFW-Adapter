@@ -49,6 +49,8 @@
   "plugins.maafw_adapter.panel.queue": "タスクキュー",
   "plugins.maafw_adapter.panel.queueSources": "インポートとテンプレート",
   "plugins.maafw_adapter.panel.projectRequired": "先にスクリプト設定で MaaFW プロジェクトをインポートしてください",
+  "plugins.maafw_adapter.panel.sourceHint": "interface.json を含む MaaFW プロジェクトフォルダーを選択してください",
+  "plugins.maafw_adapter.panel.chooseTask": "タスクを選択",
   "plugins.maafw_adapter.panel.addTask": "タスクを追加",
   "plugins.maafw_adapter.panel.emptyQueue": "キューは空です",
   "plugins.maafw_adapter.panel.hiddenTasks": "現在のコントローラーまたはリソースでは使用できません",

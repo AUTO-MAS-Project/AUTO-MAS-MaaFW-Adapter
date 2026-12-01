@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { PlusOutlined } from '@ant-design/icons-vue'
 import {
   layoutMaaFWAddTaskSpiral,
   MAAFW_ADD_TASK_SPIRAL,
@@ -17,14 +18,14 @@ const emit = defineEmits<{ add: [task: MaaFWTaskInfo] }>()
 
 const open = ref(false)
 const keyword = ref('')
-const root = ref<HTMLElement>()
-const trigger = ref<HTMLButtonElement>()
-const search = ref<HTMLInputElement>()
+const trigger = ref<{ $el?: HTMLElement }>()
+const search = ref<{ focus?: () => void }>()
 
 const candidates = computed(() => orderMaaFWAddTaskCandidates(props.tasks))
 const layout = computed(() => layoutMaaFWAddTaskSpiral(candidates.value.length))
 const width = computed(() => layout.value.box.right - layout.value.box.left)
 const height = computed(() => layout.value.box.bottom - layout.value.box.top)
+const modalWidth = computed(() => Math.min(Math.max(width.value + 64, 420), 960))
 const px = (value: number) => `${value}px`
 // 坐标原点是搜索框左上角，整体平移到画布内
 const at = (x: number, y: number, w: number, h: number) => ({
@@ -38,26 +39,20 @@ const searchStyle = computed(() =>
 )
 const label = (task: MaaFWTaskInfo) => task.label || task.name
 
-function onPointerDown(event: PointerEvent) {
-  if (root.value && !root.value.contains(event.target as Node)) close(false)
-}
-
 async function show() {
   if (props.disabled || !candidates.value.length) return
   keyword.value = ''
   open.value = true
-  document.addEventListener('pointerdown', onPointerDown)
   await nextTick()
-  search.value?.focus()
+  search.value?.focus?.()
 }
 
 async function close(restoreFocus = true) {
   if (!open.value) return
   open.value = false
-  document.removeEventListener('pointerdown', onPointerDown)
   if (!restoreFocus) return
   await nextTick()
-  trigger.value?.focus()
+  trigger.value?.$el?.focus()
 }
 
 // 选中后父组件会保存，保存期间按钮被禁用、焦点落空；保存完再把焦点还给按钮，方便连续添加
@@ -73,8 +68,7 @@ function onEnter(event: KeyboardEvent) {
   // 输入法确认候选词的回车只用来上屏，不加任务（组字期间 v-model 还没更新）
   if (event.isComposing || event.keyCode === 229) return
   event.preventDefault()
-  const typed = search.value?.value ?? keyword.value
-  const task = candidates.value.find(item => matchesMaaFWAddTaskKeyword(item, typed))
+  const task = candidates.value.find(item => matchesMaaFWAddTaskKeyword(item, keyword.value))
   if (task) pick(task)
 }
 
@@ -91,47 +85,48 @@ watch(
     await nextTick()
     // 用户已经把焦点挪到别处就不抢
     const active = document.activeElement
-    if (!active || active === document.body) trigger.value?.focus()
+    if (!active || active === document.body) trigger.value?.$el?.focus()
   }
 )
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown))
 </script>
 
 <template>
-  <div ref="root" class="add-task">
-    <button
-      v-if="!open"
-      ref="trigger"
-      type="button"
-      class="add-task-trigger"
-      aria-haspopup="dialog"
-      :disabled="disabled || !candidates.length"
-      @click="show"
-    >
-      <span>{{ t('addTask') }}</span><span aria-hidden="true">+</span>
-    </button>
-    <div
-      v-else
-      class="add-task-menu"
-      role="dialog"
-      :aria-label="t('addTask')"
-      @keydown.esc.stop.prevent="close()"
-    >
-      <div class="add-task-canvas" :style="{ width: px(width), height: px(height) }">
-        <input
+  <a-button
+    ref="trigger"
+    type="primary"
+    size="small"
+    :disabled="disabled || !candidates.length"
+    @click="show"
+  >
+    <template #icon><PlusOutlined /></template>
+    {{ t('addTask') }}
+  </a-button>
+
+  <a-modal
+    :open="open"
+    :title="t('addTask')"
+    :footer="null"
+    :width="modalWidth"
+    centered
+    @cancel="close()"
+  >
+    <div class="maafw-spiral-menu">
+      <div class="maafw-spiral-canvas" :style="{ width: px(width), height: px(height) }">
+        <a-input
           ref="search"
-          v-model="keyword"
-          class="add-task-search"
+          v-model:value="keyword"
+          class="maafw-spiral-search"
           :style="searchStyle"
           :placeholder="t('addTask')"
           :aria-label="t('addTask')"
+          allow-clear
           @keydown.enter="onEnter"
         />
         <button
           v-for="(task, index) in candidates"
           :key="task.name"
           type="button"
-          class="add-task-item"
+          class="maafw-spiral-item"
           :class="[
             layout.slots[index].kind,
             {
@@ -150,10 +145,82 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onPointerDown)
           :title="label(task)"
           @click="pick(task)"
         >
-          <span class="add-task-no" aria-hidden="true">{{ index + 1 }}</span>
-          <span class="add-task-label">{{ label(task) }}</span>
+          <span class="maafw-spiral-no" aria-hidden="true">{{ index + 1 }}</span>
+          <span class="maafw-spiral-label">{{ label(task) }}</span>
         </button>
       </div>
     </div>
-  </div>
+  </a-modal>
 </template>
+
+<style scoped>
+.maafw-spiral-menu {
+  overflow: auto;
+  max-height: 72vh;
+  padding: 8px 4px;
+}
+
+.maafw-spiral-canvas {
+  position: relative;
+  margin-inline: auto;
+}
+
+.maafw-spiral-search {
+  position: absolute;
+}
+
+.maafw-spiral-item {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 6px;
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.maafw-spiral-item.column {
+  writing-mode: vertical-rl;
+  padding: 8px 0;
+}
+
+.maafw-spiral-item:hover:not(:disabled),
+.maafw-spiral-item:focus-visible {
+  border-color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
+  color: var(--ant-color-primary);
+  outline: none;
+}
+
+.maafw-spiral-item.pretask {
+  border-color: color-mix(in srgb, #9b6be8 60%, transparent);
+}
+
+.maafw-spiral-item.miss {
+  opacity: 0.2;
+}
+
+.maafw-spiral-no {
+  flex: none;
+  color: var(--ant-color-text-tertiary);
+  font-size: 10px;
+  writing-mode: horizontal-tb;
+}
+
+.maafw-spiral-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+</style>

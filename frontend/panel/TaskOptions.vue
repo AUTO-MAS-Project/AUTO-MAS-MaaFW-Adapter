@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { input, selection, type Panel } from './bridge'
+import { computed, ref } from 'vue'
+import { FolderOpenOutlined } from '@ant-design/icons-vue'
+import { NoData } from '@auto-mas/ui'
+import type { Panel } from './bridge'
 import { getCheckboxCountState, isCheckboxCaseLocked } from './queue/maafwOptionConstraints'
 import {
   activeMaaFWNestedOptionGroups,
@@ -26,39 +28,55 @@ const props = defineProps<{
   resource: string
   values: Values
   save: (values: Values) => Promise<void>
+  nested?: boolean
 }>()
+
 const { panel } = props
 const { t } = panel
+const searchQuery = ref('')
+const inputDrafts = ref<Record<string, string>>({})
+const passwordDrafts = ref<Record<string, string>>({})
 
-const visible = computed(() => {
-  const byName = new Map(props.options.map(option => [option.name, option]))
-  const selected = new Map<string, MaaFWOptionInfo>()
-  function visit(names: readonly string[]) {
-    for (const name of names) {
-      const option = byName.get(name)
-      if (
-        !option ||
-        selected.has(name) ||
-        !isMaaFWOptionActiveFor(option, props.controller, props.resource)
-      )
-        continue
-      selected.set(name, option)
-      for (const group of activeMaaFWNestedOptionGroups(option, props.values[name])) visit(group)
-    }
+const optionByName = computed(() => new Map(props.options.map(option => [option.name, option])))
+
+const directOptions = computed(() => {
+  const seen = new Set<string>()
+  const result: MaaFWOptionInfo[] = []
+  for (const name of props.names) {
+    const option = optionByName.value.get(name)
+    if (
+      !option ||
+      seen.has(name) ||
+      !isMaaFWOptionActiveFor(option, props.controller, props.resource)
+    )
+      continue
+    if (option.type !== 'input' && option.type !== 'checkbox' && !isMaaFWChoiceOption(option))
+      continue
+    seen.add(name)
+    result.push(option)
   }
-  visit(props.names)
-  return [...selected.values()].filter(
-    option => option.type === 'input' || option.type === 'checkbox' || isMaaFWChoiceOption(option)
-  )
+  return result
 })
+
+const filteredOptions = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query || props.nested) return directOptions.value
+  return directOptions.value.filter(option => {
+    const label = (option.label || option.name).toLowerCase()
+    const desc = (option.description || '').toLowerCase()
+    return label.includes(query) || option.name.toLowerCase().includes(query) || desc.includes(query)
+  })
+})
+
+const showToolbar = computed(() => !props.nested && directOptions.value.length >= 6)
 
 const checked = (option: MaaFWOptionInfo) =>
   resolveMaaFWCheckboxValue(option, props.values[option.name])
 
 function choiceCountProblem(option: MaaFWOptionInfo) {
   const state = getCheckboxCountState(option, checked(option))
-  if (state?.violation === 'min') return t('checkboxMin').replace('{count}', String(state.min))
-  if (state?.violation === 'max') return t('checkboxMax').replace('{count}', String(state.max))
+  if (state?.violation === 'min') return t('checkboxMin', { count: state.min })
+  if (state?.violation === 'max' && state.max !== null) return t('checkboxMax', { count: state.max })
   return ''
 }
 
@@ -66,20 +84,34 @@ function saveValue(option: MaaFWOptionInfo, value: MaaFWTaskOptionValue) {
   return props.save({ ...props.values, [option.name]: value })
 }
 
-function changeCase(option: MaaFWOptionInfo, name: string, enabled: boolean) {
-  const next = checked(option).filter(item => item !== name)
-  if (enabled) next.push(name)
-  return panel.run(() =>
-    saveValue(
-      option,
-      option.cases.filter(item => next.includes(item.name)).map(item => item.name)
-    )
-  )
+function changeCheckboxGroup(option: MaaFWOptionInfo, selected: unknown) {
+  const next = Array.isArray(selected) ? selected.map(String) : []
+  const ordered = option.cases.filter(item => next.includes(item.name)).map(item => item.name)
+  return panel.run(() => saveValue(option, ordered))
+}
+
+function draftKey(optionName: string, fieldName: string) {
+  return `${optionName}\0${fieldName}`
 }
 
 function fieldValue(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo) {
   const value = effectiveMaaFWInputFieldValue(field, props.values[option.name])
   return field.password || value.startsWith('mas-dpapi:') ? '' : value
+}
+
+function currentTextValue(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo) {
+  const key = draftKey(option.name, field.name)
+  return key in inputDrafts.value ? inputDrafts.value[key] : fieldValue(option, field)
+}
+
+function setTextDraft(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo, value: string) {
+  inputDrafts.value = { ...inputDrafts.value, [draftKey(option.name, field.name)]: value }
+}
+
+function clearTextDraft(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo) {
+  const next = { ...inputDrafts.value }
+  delete next[draftKey(option.name, field.name)]
+  inputDrafts.value = next
 }
 
 async function saveField(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo, value: string) {
@@ -90,6 +122,32 @@ async function saveField(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo, v
   await saveValue(option, { ...fields, [field.name]: value })
 }
 
+function commitTextField(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo) {
+  const key = draftKey(option.name, field.name)
+  if (!(key in inputDrafts.value)) return
+  const draft = inputDrafts.value[key]
+  if (draft === fieldValue(option, field)) {
+    clearTextDraft(option, field)
+    return
+  }
+  return panel.run(async () => {
+    await saveField(option, field, draft)
+    clearTextDraft(option, field)
+  })
+}
+
+function commitPasswordField(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo) {
+  const key = draftKey(option.name, field.name)
+  const draft = passwordDrafts.value[key]
+  if (!draft) return
+  return panel.run(async () => {
+    await saveField(option, field, draft)
+    const next = { ...passwordDrafts.value }
+    delete next[key]
+    passwordDrafts.value = next
+  })
+}
+
 function pick(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo) {
   return panel.run(async () => {
     const mode = maafwInputPathKind(field)
@@ -98,98 +156,250 @@ function pick(option: MaaFWOptionInfo, field: MaaFWOptionInputInfo) {
       mode === 'directory' ? 'folder' : 'file',
       fieldValue(option, field)
     )
-    if (path) await saveField(option, field, path)
+    if (path) {
+      await saveField(option, field, path)
+      clearTextDraft(option, field)
+    }
   })
+}
+
+function nestedNames(option: MaaFWOptionInfo) {
+  return activeMaaFWNestedOptionGroups(option, props.values[option.name]).flat()
 }
 </script>
 
 <template>
-  <div v-if="visible.length" class="stack">
-    <div v-for="option in visible" :key="option.name" class="stack">
-      <label v-if="isMaaFWChoiceOption(option)">
-        {{ option.label || option.name }}
-        <select
+  <div class="maafw-option-editor">
+    <div v-if="showToolbar" class="maafw-option-toolbar">
+      <a-input
+        v-model:value="searchQuery"
+        allow-clear
+        :placeholder="t('chooseTask')"
+        class="maafw-option-search"
+      />
+    </div>
+
+    <NoData v-if="!filteredOptions.length && !nested" :description="t('emptySource')" />
+
+    <template v-else>
+      <div v-for="option in filteredOptions" :key="option.name" class="maafw-option-item">
+        <div class="maafw-option-label">{{ option.label || option.name }}</div>
+
+        <a-radio-group
+          v-if="option.type === 'switch'"
           :value="resolveMaaFWChoiceValue(option, values[option.name])"
-          @change="panel.run(() => saveValue(option, selection($event).value))"
+          :disabled="panel.disabled.value"
+          class="maafw-option-radio-group"
+          @change="
+            (e: { target: { value: string } }) =>
+              panel.run(() => saveValue(option, e.target.value))
+          "
         >
-          <option v-for="item in option.cases" :key="item.name" :value="item.name">
+          <a-radio v-for="item in option.cases" :key="item.name" :value="item.name">
             {{ item.label || item.name }}
-          </option>
-        </select>
-      </label>
-      <fieldset v-else-if="option.type === 'checkbox'">
-        <legend>{{ option.label || option.name }}</legend>
-        <p v-if="choiceCountProblem(option)" class="field-error">
-          {{ choiceCountProblem(option) }}
-        </p>
-        <div class="checks">
-          <label
-            v-for="item in option.cases"
-            :key="item.name"
-            :title="item.description ?? undefined"
+          </a-radio>
+        </a-radio-group>
+
+        <a-select
+          v-else-if="isMaaFWChoiceOption(option)"
+          :value="resolveMaaFWChoiceValue(option, values[option.name])"
+          :disabled="panel.disabled.value"
+          style="width: 100%"
+          @change="(val: unknown) => panel.run(() => saveValue(option, String(val ?? '')))"
+        >
+          <a-select-option v-for="item in option.cases" :key="item.name" :value="item.name">
+            {{ item.label || item.name }}
+          </a-select-option>
+        </a-select>
+
+        <template v-else-if="option.type === 'checkbox'">
+          <a-alert
+            v-if="choiceCountProblem(option)"
+            type="warning"
+            show-icon
+            :message="choiceCountProblem(option)"
+          />
+          <a-checkbox-group
+            :value="checked(option)"
+            :disabled="panel.disabled.value"
+            class="maafw-option-checkbox-group"
+            @change="(val: unknown) => changeCheckboxGroup(option, val)"
           >
-            <input
-              type="checkbox"
-              :checked="checked(option).includes(item.name)"
+            <a-checkbox
+              v-for="item in option.cases"
+              :key="item.name"
+              :value="item.name"
               :disabled="isCheckboxCaseLocked(option, checked(option), item.name)"
-              @change="changeCase(option, item.name, input($event).checked)"
-            />
-            {{ item.label || item.name }}
-          </label>
-        </div>
-      </fieldset>
-      <template v-else>
-        <strong>{{ option.label || option.name }}</strong>
-        <div class="grid">
-          <label
+            >
+              <a-tooltip v-if="item.description" :title="item.description">
+                <span>{{ item.label || item.name }}</span>
+              </a-tooltip>
+              <span v-else>{{ item.label || item.name }}</span>
+            </a-checkbox>
+          </a-checkbox-group>
+        </template>
+
+        <div v-else class="maafw-input-grid">
+          <a-form-item
             v-for="field in option.inputs"
             :key="field.name"
-            :title="field.description ?? undefined"
+            :label="field.label || field.name"
+            :extra="field.description || undefined"
+            class="maafw-input-item"
+            :class="{ 'maafw-input-item-wide': Boolean(field.description) }"
           >
-            {{ field.label || field.name }}
-            <input
+            <a-switch
               v-if="isMaaFWBooleanInput(field) && !field.password"
-              type="checkbox"
               :checked="isMaaFWTruthyInputText(fieldValue(option, field))"
-              @change="panel.run(() => saveField(option, field, String(input($event).checked)))"
+              :disabled="panel.disabled.value"
+              @change="
+                (val: boolean | string | number) =>
+                  panel.run(() => saveField(option, field, String(Boolean(val))))
+              "
             />
-            <span v-else class="actions">
-              <input
-                :type="field.password ? 'password' : 'text'"
-                :value="fieldValue(option, field)"
-                autocomplete="off"
+            <div v-else-if="field.password" class="maafw-inline-field">
+              <a-input-password
+                :value="passwordDrafts[draftKey(option.name, field.name)] ?? ''"
+                :disabled="panel.disabled.value"
+                autocomplete="new-password"
                 :placeholder="
-                  field.password && storedMaaFWInputFieldValue(values[option.name], field.name)
+                  storedMaaFWInputFieldValue(values[option.name], field.name)
                     ? t('configured')
                     : undefined
                 "
-                @change="
-                  panel.run(async () => {
-                    const element = input($event)
-                    await saveField(option, field, element.value)
-                    if (field.password) element.value = ''
-                  })
+                @update:value="
+                  (val: string) =>
+                    (passwordDrafts = { ...passwordDrafts, [draftKey(option.name, field.name)]: val })
                 "
+                @blur="commitPasswordField(option, field)"
+                @press-enter="commitPasswordField(option, field)"
               />
-              <button
-                v-if="maafwInputPathKind(field) && !field.password"
-                type="button"
-                @click.prevent="pick(option, field)"
-              >
-                {{ t('browse') }}
-              </button>
-              <button
-                v-if="field.password && storedMaaFWInputFieldValue(values[option.name], field.name)"
-                type="button"
-                @click.prevent="panel.run(() => saveField(option, field, ''))"
+              <a-button
+                v-if="storedMaaFWInputFieldValue(values[option.name], field.name)"
+                type="link"
+                size="small"
+                danger
+                :disabled="panel.disabled.value"
+                @click="panel.run(() => saveField(option, field, ''))"
               >
                 {{ t('clear') }}
-              </button>
-            </span>
-          </label>
+              </a-button>
+            </div>
+            <div v-else-if="maafwInputPathKind(field)" class="maafw-inline-field">
+              <a-input
+                :value="currentTextValue(option, field)"
+                :disabled="panel.disabled.value"
+                @update:value="(val: string) => setTextDraft(option, field, val)"
+                @blur="commitTextField(option, field)"
+                @press-enter="commitTextField(option, field)"
+              />
+              <a-button :disabled="panel.disabled.value" @click="pick(option, field)">
+                <template #icon><FolderOpenOutlined /></template>
+                {{ t('browse') }}
+              </a-button>
+            </div>
+            <a-input
+              v-else
+              :value="currentTextValue(option, field)"
+              :disabled="panel.disabled.value"
+              @update:value="(val: string) => setTextDraft(option, field, val)"
+              @blur="commitTextField(option, field)"
+              @press-enter="commitTextField(option, field)"
+            />
+          </a-form-item>
         </div>
-      </template>
-      <p v-if="option.description" class="hint">{{ option.description }}</p>
-    </div>
+
+        <p v-if="option.description" class="maafw-option-desc">{{ option.description }}</p>
+
+        <div v-if="nestedNames(option).length" class="maafw-sub-options">
+          <TaskOptions
+            :panel="panel"
+            :options="options"
+            :names="nestedNames(option)"
+            :controller="controller"
+            :resource="resource"
+            :values="values"
+            :save="save"
+            nested
+          />
+        </div>
+      </div>
+    </template>
   </div>
 </template>
+
+<style scoped>
+.maafw-option-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.maafw-option-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.maafw-option-search {
+  max-width: 260px;
+}
+
+.maafw-option-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.maafw-option-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+}
+
+.maafw-option-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ant-color-text-secondary);
+}
+
+.maafw-option-radio-group,
+.maafw-option-checkbox-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.maafw-input-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.maafw-input-item {
+  margin-bottom: 0 !important;
+}
+
+.maafw-input-item-wide {
+  grid-column: 1 / -1;
+}
+
+.maafw-inline-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.maafw-sub-options {
+  margin-top: 4px;
+  margin-left: 14px;
+  padding-left: 14px;
+  border-left: 2px solid var(--ant-color-border-secondary);
+}
+
+@media (max-width: 768px) {
+  .maafw-input-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
