@@ -9,6 +9,7 @@ from uuid import UUID
 from auto_mas_core import Config, Plugin
 from auto_mas_core.host.task_game import game_is_emulator
 from fastapi import APIRouter, Depends, HTTPException, Request
+from maafw_adapter_kit.config_signals import fill_defaults
 from maafw_adapter_kit.option_secrets import is_sealed_secret
 from maafw_adapter_kit.owner_entry import record_payload, write_or_raise
 from maafw_adapter_kit.services import (
@@ -212,6 +213,7 @@ async def _open_project(script: MaaFWConfig, source: Path | None = None):
                 await write_or_raise(OWNER, script_id, patch, holds_lock=True)
             if opened.kind != "opened":
                 raise HTTPException(409, opened.reason or "项目操作已停止")
+            await fill_defaults(script, holds_lock=True)
             return {"path": script.Info.Path, "changed": bool(opened.record_update)}
         finally:
             try:
