@@ -27,7 +27,6 @@
 """
 
 from auto_mas_core import (
-    CollectionChangeEvent,
     Config,
     ScriptAdapterPlugin,
     ScriptTypeDecl,
@@ -35,7 +34,7 @@ from auto_mas_core import (
 )
 from auto_mas_core.host.utils import get_logger
 from fastapi import APIRouter
-from maafw_adapter_kit.config_signals import bind_config_signals
+from maafw_adapter_kit.config_signals import bind_config_signals, require_config_signals
 from maafw_adapter_kit.owner_entry import (
     ConfigOwner,
     OwnerServiceMixin,
@@ -64,8 +63,7 @@ if _builtin is not None and _builtin.__module__.startswith("app."):
     raise ImportError("当前 AUTO-MAS 仍内置 MFW / M9A / MSS，请换到让位分支")
 
 # 防止旧宿主上跳过配置迁移和项目复制所需的信号。
-if not hasattr(CollectionChangeEvent, "add_arguments"):
-    raise ImportError("当前 AUTO-MAS 缺少带复制来源的配置集合信号，请升级 AUTO-MAS")
+require_config_signals()
 
 
 logger = get_logger("MFW 专项插件")

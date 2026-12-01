@@ -1,12 +1,15 @@
 """托管复制与删除经共享集合信号管理 MaaFW 项目视图。"""
 
+import asyncio
 import json
 from shutil import copy2
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
 from app.config import config_manager
 from app.core import Config
+from maafw_adapter_kit import default_snapshot
 from maafw_adapter_kit.config_signals import bind_config_signals
 from maafw_adapter_kit.default_snapshot import is_empty_task_snapshot
 from maafw_adapter_kit.services import PROJECT_SCRIPT_CLONED, PROJECT_SCRIPT_REMOVED
@@ -149,3 +152,60 @@ async def test_same_source_project_fills_empty_account_queue(
     snapshot = json.loads(accounts[str(user_uid)]["Task"]["TaskSnapshot"])
     assert snapshot["taskOrder"] == ["Daily"]
     assert snapshot["taskChecked"] == {"Daily": True}
+
+
+@pytest.mark.asyncio
+async def test_switching_project_during_default_queue_build_discards_old_result(
+    monkeypatch, tmp_path
+):
+    host = tmp_path / "host"
+    host.mkdir()
+    monkeypatch.chdir(host)
+    project_a, project_b = tmp_path / "source-a", tmp_path / "source-b"
+    project_a.mkdir()
+    project_b.mkdir()
+    await mount_frontend(monkeypatch)
+    script_uid, script = await Config.add_script(
+        "MaaFW", payload={"Info": {"Path": str(project_a)}}
+    )
+    script_id = str(script_uid)
+    user_uid, user = await Config.add_user(script_id)
+    build_started = {task: Event() for task in ("A", "B")}
+    allow_result = {task: Event() for task in ("A", "B")}
+    pending = iter(("A", "B"))
+
+    def build(_script_id, _targets):
+        task = next(pending)
+        build_started[task].set()
+        assert allow_result[task].wait(5)
+        return {
+            str(user_uid): (
+                json.dumps({"taskOrder": [task], "taskChecked": {task: True}}),
+                task,
+            )
+        }
+
+    monkeypatch.setattr(default_snapshot, "_build_default_snapshots", build)
+    first = asyncio.create_task(
+        default_snapshot.fill_default_task_snapshots(script_id, script)
+    )
+    second = None
+    try:
+        assert await asyncio.to_thread(build_started["A"].wait, 5)
+        await Config.update_script(script_id, {"Info": {"Path": str(project_b)}})
+        second = asyncio.create_task(
+            default_snapshot.fill_default_task_snapshots(script_id, script)
+        )
+        assert await asyncio.to_thread(build_started["B"].wait, 5)
+        allow_result["A"].set()
+        await first
+        assert is_empty_task_snapshot(user.Task.TaskSnapshot)
+        allow_result["B"].set()
+        await second
+        assert json.loads(user.Task.TaskSnapshot)["taskOrder"] == ["B"]
+    finally:
+        for event in allow_result.values():
+            event.set()
+        await first
+        if second is not None:
+            await second
