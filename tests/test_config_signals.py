@@ -79,7 +79,7 @@ async def test_project_copy_and_cleanup_follow_config_commit(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["reimport", "reuse"])
+@pytest.mark.parametrize("operation", ["reimport", "reuse", "sync"])
 async def test_same_source_project_fills_empty_account_queue(
     monkeypatch, tmp_path, operation
 ):
@@ -121,6 +121,7 @@ async def test_same_source_project_fills_empty_account_queue(
         materialize(script_id)
         return {
             "report": {},
+            "followSource": {},
             "sourceVersion": "1.0.0",
             "importedAt": "2026-01-01T00:00:00+00:00",
         }
@@ -132,7 +133,11 @@ async def test_same_source_project_fills_empty_account_queue(
     monkeypatch.setattr(embedded, "import_embedded_project", import_project)
     monkeypatch.setattr(embedded, "clone_embedded_copy", clone_project)
     script_uid, script = await Config.add_script(
-        "MaaFW", payload={"Info": {"Path": str(source)}}
+        "MaaFW",
+        payload={
+            "Info": {"Path": str(source)},
+            "Embedded": {"FollowSource": operation == "sync"},
+        },
     )
     script_id = str(script_uid)
     user_uid, user = await Config.add_user(script_id)
@@ -140,6 +145,8 @@ async def test_same_source_project_fills_empty_account_queue(
 
     if operation == "reimport":
         reply = await embedded.reimport_embedded(script_id, str(source))
+    elif operation == "sync":
+        reply = await embedded.sync_embedded(script_id)
     else:
         source_uid, _ = await Config.add_script(
             "MaaFW", payload={"Info": {"Path": str(source)}}
