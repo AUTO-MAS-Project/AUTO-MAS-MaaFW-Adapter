@@ -12,17 +12,19 @@ for (const legacy of ['script.html', 'user.html', 'assets']) {
 
 const globals = {
   vue: '__AUTO_MAS_HOST__.vue',
+  'vue-i18n': '__AUTO_MAS_HOST__.vueI18n',
   'ant-design-vue': '__AUTO_MAS_HOST__.antd',
   '@ant-design/icons-vue': '__AUTO_MAS_HOST__.icons',
   '@auto-mas/ui': '__AUTO_MAS_HOST__.ui',
+  '@auto-mas/blocks': '__AUTO_MAS_HOST__.blocks',
   vuedraggable: '__AUTO_MAS_HOST__.vuedraggable',
   dayjs: '__AUTO_MAS_HOST__.dayjs',
 }
 const external = Object.keys(globals)
 
 const entries = [
-  { name: 'script', entry: resolve(import.meta.dirname, 'panel/scriptEntry.ts') },
-  { name: 'user', entry: resolve(import.meta.dirname, 'panel/userEntry.ts') },
+  { name: 'script', entry: resolve(import.meta.dirname, 'src/entries/script.ts') },
+  { name: 'user', entry: resolve(import.meta.dirname, 'src/entries/user.ts') },
 ]
 
 for (const { name, entry } of entries) {
@@ -42,7 +44,7 @@ for (const { name, entry } of entries) {
       lib: {
         entry,
         name: '__AUTO_MAS_PLUGIN_MODULE__',
-        formats: ['iife'],
+        formats: ['umd'],
         fileName: () => `${name}.js`,
       },
       rolldownOptions: {

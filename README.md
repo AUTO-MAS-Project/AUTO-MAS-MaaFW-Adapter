@@ -8,21 +8,19 @@
 
 ## 依赖
 
-- `auto-mas-core`：插件 SDK。要带托管生命周期钩子、`ScriptTypeDecl.game_kind` / `desktop_session` 和 `teardown_blockers` 的宿主；SDK 的发行号带不带这些出口都一样，所以在导入时检查，没有就拒绝加载。
+- 配套宿主提供 `auto-mas-core>=5.10.0b2,<6`。插件使用集合信号获得复制来源，通过 `explicit_group_patch()` 读取账号本次提交的字段。
 - `auto-mas-maafw-interface`、`auto-mas-maafw-native`：两块库。
 - `auto-mas-maafw-adapter-kit`：专项共用库（属主入口、密码字段加解密、默认任务队列、保存前整理、备份归档；账号日志与通知文案、运行设置解析、代理次数、信号聚合、项目遥测、良性跳过的几句话）。
-- `auto-mas-maafw-agent-env`、`auto-mas-maafw-runner`、`auto-mas-maafw-project-update`：三块服务插件。插件声明 `requires` 这三块的服务、只经服务调它们，不再 import 它们的模块；依赖范围：解析库写 `>=0.3.1,<0.4`，原生库写 `>=0.3.0,<0.4`，专项共用库写 `>=0.3.1,<0.4`，三块服务插件只写下限 `>=0.3.0`。
+- 插件通过服务调用 agent 环境、运行器和项目更新。此版本需要 `auto-mas-maafw-adapter-kit>=0.3.2,<0.4` 和 `auto-mas-maafw-project-update>=0.3.3`。
 
 宿主必须是不再内置 MFW / M9A / MSS 的让位分支；仍内置时加载会报 `ImportError`。
 
 ## 做法
 
 - 执行：`expander.MaaFWExpander` 只是外壳，整轮交给 `manager.MaaFWEmbeddedManager`。L2 已经持有托管 X 锁，管理器以「宿主已持锁」模式运行，`_check` 里不再自己拿锁。管理器记的「跳过」交给 L3 收尾保留，托管级检查没过时 L3 记「异常」。
-- 托管生命周期钩子（`plugin.Plugin`，实现在 `lifecycle` 和共用库里）：
-  - `prepare_user_update`：保存账号前全局选项双写到各任务，再加密任务快照里按 interface 认出的密码字段；
-  - `prepare_user_read`、`on_user_added`：任务队列为空的账号按项目默认写成实打实的队列（项目还没导入时留到以后）；
-  - `on_script_cloned`：关掉开发者模式，从来源的载荷物化新托管的项目副本，副本记本插件为属主；
-  - `on_script_removed`：删掉这个托管的项目副本（副本记着别的属主时不删），再起一次运行池对账。
+- `MaaFWUserConfig.update()` 在保存任务快照前同步全局选项，并按 interface 的声明加密密码字段。
+- 新增账号、加载旧托管或导入项目后，空队列按项目默认任务补齐。读取账号只返回已保存的队列。
+- 复制托管时关闭目标的开发者模式。配置提交后，项目服务按来源载荷建立副本。删除提交后，项目服务清理属于该托管的视图并核对运行池。
 - 声明函数：`game_kind` 按所选控制器收窄游戏类型（Adb 是模拟器，其余是客户端，判断不了返回 `None`）；`desktop_session` 在这次运行会选出的控制器是 Win32 时为真。
 - 停用前：有托管还没收尾时 `teardown_blockers` 给出原因，宿主拒绝停用、重载、卸载。
 - 跨插件调用：经服务调的经 `services.SLOT`（插件启用时绑宿主给的解析器、停用时解，管理器和外壳从槽里现取服务）。`requires` 按 MFW 服务化方案写全 74 个操作名（共用库的常量拼成）。属主登记走项目服务的 `maafw.project.v1.owner_register` / `owner_unregister`（启用、停用时只试一次），本插件提供属主服务 `maafw.owner.maafw_adapter.v1.<操作>` 的 8 个操作（共用库的 `ConfigOwner` + `OwnerServiceMixin`）。管理器的运行环境自检与运行池路由走 agent 环境服务的 `runtime_check`、`runtime_route`；打开项目、运行前 / 后更新、环境确认、收尾项目、预下载与发现更新走项目服务（打开项目经共用库 `open_project`）；账号运行开运行服务的账号句柄，桌面游戏、设备配置、运行前设置、跑计划走运行服务，资源包修复走项目服务，交回项目预约经共用库 `release_run_reservation`；复制 / 删除托管、外壳配置导入认托管与补视图也走项目服务。源码里不 import 三块服务插件的任何模块（含函数体内）。建计划、打码值、视图目录、判定、尝试记账、上面那些文案与运行设置不经服务插件，直接从两块库和共用库取。
@@ -31,4 +29,4 @@
 
 ## 开发与测试
 
-本地联调时把本仓库以目录联接放到联调宿主的 `plugins/maafw_adapter`。单元测试不随仓库提交。
+本地联调时把本仓库以目录联接放到联调宿主的 `plugins/maafw_adapter`。准备好配套宿主、SDK 和插件依赖后，运行 `python -m pytest tests` 验证配置集合信号、整页面板和 wheel 内容。
