@@ -5,6 +5,7 @@ import json
 from shutil import copy2
 from threading import Event
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from app.config import config_manager
@@ -159,6 +160,60 @@ async def test_same_source_project_fills_empty_account_queue(
     snapshot = json.loads(accounts[str(user_uid)]["Task"]["TaskSnapshot"])
     assert snapshot["taskOrder"] == ["Daily"]
     assert snapshot["taskChecked"] == {"Daily": True}
+
+
+@pytest.mark.asyncio
+async def test_opening_old_account_first_exposes_backfilled_defaults(
+    monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    script_id, empty_id, edited_id = map(str, (uuid4(), uuid4(), uuid4()))
+    view = view_dir(script_id)
+    view.mkdir(parents=True)
+    (view / "interface.json").write_text(
+        json.dumps(
+            {
+                "interface_version": 2,
+                "name": "TestProject",
+                "task": [
+                    {"name": "Daily", "entry": "Daily", "default_check": True},
+                    {"name": "Custom", "entry": "Custom"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    edited_queue = {"taskOrder": ["Custom"], "taskChecked": {"Custom": True}}
+    users = {
+        "order": [
+            {"uid": uid, "type": "MaaFWUserConfig"} for uid in (empty_id, edited_id)
+        ],
+        "data": {
+            empty_id: {"Task": {"TaskSnapshot": "{}"}},
+            edited_id: {"Task": {"TaskSnapshot": json.dumps(edited_queue)}},
+        },
+    }
+    await mount_frontend(
+        monkeypatch,
+        script_payload={
+            "order": [{"uid": script_id, "type": "MaaFWConfig"}],
+            "data": {script_id: {"users": users}},
+        },
+    )
+    scripts = Config.ScriptConfig
+    disconnect = bind_config_signals(
+        scripts, MaaFWConfig, MaaFWUserConfig, owner=OWNER_NAME, client=pytest.fail
+    )
+    try:
+        await scripts.activate(fast_init=True)
+        _, accounts = await Config.get_user(script_id, None)
+        default = json.loads(accounts[empty_id]["Task"]["TaskSnapshot"])
+        retained = json.loads(accounts[edited_id]["Task"]["TaskSnapshot"])
+        assert default["taskOrder"] == ["Daily"]
+        assert default["taskChecked"] == {"Daily": True}
+        assert retained == edited_queue
+    finally:
+        disconnect()
 
 
 @pytest.mark.asyncio
