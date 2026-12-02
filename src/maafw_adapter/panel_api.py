@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from base64 import b64encode
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
@@ -56,7 +57,7 @@ def _authorize(request: Request, entry, page: str) -> None:
         or request.headers.get("x-plugin-ui-page") != page
     ):
         raise HTTPException(403, "面板与配置类型不匹配")
-    mount = Plugin.frontend_block_pages(entry).get(page)
+    mount = Plugin.resolve_frontend_surfaces(entry).get(page)
     if mount is None or mount.activationId != activation:
         raise HTTPException(409, "插件界面已失效，请重新打开")
 
@@ -147,6 +148,56 @@ async def user_context(script: UserPanel):
         "templates": script.Task.Templates,
         "preview": await _preview(script),
     }
+
+
+class ProjectImageIn(BaseModel):
+    path: str = Field(min_length=1, max_length=2048)
+
+
+_PROJECT_IMAGE_TYPES = {
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+}
+_PROJECT_IMAGE_LIMIT = 5 * 1024 * 1024
+
+
+def _project_image_url(root: Path, raw_path: str) -> str | None:
+    path = raw_path.replace("\\", "/")
+    if path.startswith("//") or ":" in path or "\0" in path:
+        return None
+    path = path.removeprefix("${PROJECT_DIR}").removeprefix("{PROJECT_DIR}").lstrip("/")
+    relative = Path(path)
+    mime = _PROJECT_IMAGE_TYPES.get(relative.suffix.lower())
+    if not mime or ".." in relative.parts:
+        return None
+    root = root.resolve()
+    image = (root / relative).resolve()
+    if not image.is_relative_to(root) or not image.is_file():
+        return None
+    try:
+        with image.open("rb") as stream:
+            data = stream.read(_PROJECT_IMAGE_LIMIT + 1)
+    except FileNotFoundError:
+        return None
+    if len(data) > _PROJECT_IMAGE_LIMIT:
+        return None
+    return f"data:{mime};base64,{b64encode(data).decode('ascii')}"
+
+
+@router.post("/editor/user/{script_id}/{user_id}/asset")
+async def user_project_image(script: UserPanel, payload: ProjectImageIn):
+    service = client("编辑面板项目视图")
+    record = record_payload(str(script.uid), script)
+    reply = await service.call(PROJECT_CONTEXT, project_context_request(record))
+    root = Path(_checked(reply)["view_dir"])
+    return {"url": await asyncio.to_thread(_project_image_url, root, payload.path)}
 
 
 class ImportProjectIn(BaseModel):

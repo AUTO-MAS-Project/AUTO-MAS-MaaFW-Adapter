@@ -12,7 +12,6 @@ from app.config import ConfigCollection, config_manager
 from app.core import Config, Plugin
 from app.core.i18n import I18nManager
 from app.models.config import PluginRecord, PluginRegistryCollection
-from app.models.schema import DeclarativeBlockOut, HostBlockOut, PluginBlockOut
 from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
@@ -21,6 +20,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 import maafw_adapter
+from maafw_adapter import panel_api
 from maafw_adapter.config import MaaFWConfig
 from maafw_adapter.plugin import Plugin as Adapter
 
@@ -52,12 +52,13 @@ async def mount_frontend(monkeypatch):
 
     gate = CallGate()
     monkeypatch.setitem(Plugin._calls, record.uid, gate)
-    frontend = MountedFrontend.load(
-        PACKAGE, NAME, "MaaFW", None, gate, block_pages={"script", "user"}
-    )
+    frontend = MountedFrontend.load(PACKAGE, NAME, "MaaFW", None, gate)
     assert frontend is not None
     assert frontend.diagnostics == []
-    assert frontend.block_pages == {"script", "user"}
+    assert frontend.block_pages == frozenset()
+    assert [
+        (item.surface, item.scriptType, item.page) for item in frontend.bindings
+    ] == [("script", "MaaFW", "script"), ("user", "MaaFW", "user")]
 
     app = FastAPI()
     app.include_router(plugin_router)
@@ -115,28 +116,17 @@ async def test_editor_blocks_and_scoped_routes(monkeypatch):
     user_uid, user = await Config.add_user(script_id)
     user_id = str(user_uid)
 
-    assert config_editor_context(script).blocks == [
-        PluginBlockOut(
-            pageId="script",
-            fallbackGroups=["Info", "Embedded", "Device", "Game", "Run"],
-            mount=frontend.surface_mount(name=NAME, page="script"),
-        ),
-        HostBlockOut(name="game_binding"),
-        DeclarativeBlockOut(groups=["Update"]),
-    ]
-    ui = config_editor_context(user)
-    assert ui.blocks == [
-        HostBlockOut(name="config_restore"),
-        DeclarativeBlockOut(groups=["Info"]),
-        PluginBlockOut(
-            pageId="user",
-            fallbackGroups=["Task", "Device"],
-            mount=frontend.surface_mount(name=NAME, page="user"),
-        ),
-        DeclarativeBlockOut(groups=["Notify"]),
-        HostBlockOut(name="webhooks"),
-    ]
-    assert [(pool.key, pool.kind) for pool in ui.backupTargets] == [
+    script_ui = config_editor_context(script)
+    assert script_ui.blocks is None
+    assert script_ui.frontendSurfaces["script"] == frontend.surface_mount(
+        name=NAME, page="script"
+    )
+    user_ui = config_editor_context(user)
+    assert user_ui.blocks is None
+    assert user_ui.frontendSurfaces["user"] == frontend.surface_mount(
+        name=NAME, page="user"
+    )
+    assert [(pool.key, pool.kind) for pool in user_ui.backupTargets] == [
         ("mas", "user"),
         ("native", "script"),
     ]
@@ -185,6 +175,42 @@ async def test_editor_blocks_and_scoped_routes(monkeypatch):
         assert (
             await client.post("/api/scripts/maafw/shell-instances", json={})
         ).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_user_panel_project_images_are_scoped(monkeypatch, tmp_path):
+    app, frontend = await mount_frontend(monkeypatch)
+    script_uid, _ = await Config.add_script("MaaFW")
+    user_uid, _ = await Config.add_user(str(script_uid))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "icon.png").write_bytes(b"MaaFW")
+    (tmp_path / "outside.png").write_bytes(b"outside")
+
+    class ProjectService:
+        async def call(self, method, request):
+            assert method == panel_api.PROJECT_CONTEXT
+            return panel_api.Reply(ok=True, data={"view_dir": str(project)})
+
+    monkeypatch.setattr(panel_api, "client", lambda _: ProjectService())
+    url = f"/api/plugin/{NAME}/editor/user/{script_uid}/{user_uid}/asset"
+    headers = {
+        "X-Plugin-Ui-Provider": NAME,
+        "X-Plugin-Ui-Activation": frontend.activation_id,
+        "X-Plugin-Ui-Page": "user",
+    }
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (await client.post(url, json={"path": "icon.png"})).status_code == 403
+        image = await client.post(
+            url, headers=headers, json={"path": "{PROJECT_DIR}/icon.png"}
+        )
+        assert image.json() == {"url": "data:image/png;base64,TWFhRlc="}
+        outside = await client.post(
+            url, headers=headers, json={"path": "../outside.png"}
+        )
+        assert outside.json() == {"url": None}
 
 
 def test_wheel_contains_ui_and_locales(monkeypatch):
