@@ -124,6 +124,7 @@
   "plugins.maafw_adapter.panel.WeeklyOnceTasks": "Once a week",
   "plugins.maafw_adapter.panel.MonthlyOnceTasks": "Once a month",
   "plugins.maafw_adapter.config.Info.label": "Basic information",
+  "plugins.maafw_adapter.config.Info.Tag.label": "Account tags",
   "plugins.maafw_adapter.config.Info.ProjectLabel.label": "Project label",
   "plugins.maafw_adapter.config.Info.Controller.label": "Controller",
   "plugins.maafw_adapter.config.Info.Resource.label": "Resource",

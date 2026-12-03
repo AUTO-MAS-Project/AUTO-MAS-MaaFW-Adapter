@@ -124,6 +124,7 @@
   "plugins.maafw_adapter.panel.WeeklyOnceTasks": "毎週 1 回",
   "plugins.maafw_adapter.panel.MonthlyOnceTasks": "毎月 1 回",
   "plugins.maafw_adapter.config.Info.label": "基本情報",
+  "plugins.maafw_adapter.config.Info.Tag.label": "アカウントタグ",
   "plugins.maafw_adapter.config.Info.ProjectLabel.label": "プロジェクトラベル",
   "plugins.maafw_adapter.config.Info.Controller.label": "コントローラー",
   "plugins.maafw_adapter.config.Info.Resource.label": "リソース",
