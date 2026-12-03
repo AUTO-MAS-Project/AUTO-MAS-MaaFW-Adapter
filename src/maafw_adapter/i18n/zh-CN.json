@@ -124,6 +124,7 @@
   "plugins.maafw_adapter.panel.WeeklyOnceTasks": "每周一次",
   "plugins.maafw_adapter.panel.MonthlyOnceTasks": "每月一次",
   "plugins.maafw_adapter.config.Info.label": "基本信息",
+  "plugins.maafw_adapter.config.Info.Tag.label": "账号标签",
   "plugins.maafw_adapter.config.Info.ProjectLabel.label": "项目标签",
   "plugins.maafw_adapter.config.Info.Controller.label": "控制方式",
   "plugins.maafw_adapter.config.Info.Resource.label": "游戏资源",
