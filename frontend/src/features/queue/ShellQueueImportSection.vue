@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useOperationFeedback } from '../../shared/operationFeedback'
+import { requestEditor } from '../../shared/requestEditor'
+import { panelTranslator } from '../../shared/translatePanel'
 import { computed, h, inject, ref, useId } from 'vue'
 import { notification } from 'ant-design-vue'
 import { ImportOutlined } from '@ant-design/icons-vue'
@@ -20,7 +23,8 @@ const props = defineProps<{
 const emit = defineEmits<{ imported: [snapshot: MaaFWTaskSnapshot] }>()
 
 const panel = inject(queuePanelKey)!
-const { t, disabled, working } = panel
+const t = panelTranslator(panel)
+const { disabled, working, run } = useOperationFeedback()
 const userGroupName = useId()
 const modalOpen = ref(false)
 const applying = ref(false)
@@ -76,7 +80,7 @@ const instanceOptions = computed(() =>
 )
 
 async function scan(path?: string) {
-  const { data } = await panel.request<{ data: MaaFWShellInstanceItem[] }>('POST', '/shell', {
+  const { data } = await requestEditor<{ data: MaaFWShellInstanceItem[] }>(panel, 'POST', '/shell', {
     path,
   })
   instances.value = data
@@ -93,9 +97,9 @@ function openDialog() {
   pickedDir.value = undefined
   modalOpen.value = true
   sourceChanged.value = false
-  return panel.run(async () => {
+  return run(async () => {
     const readUsers = async () => {
-      users.value = await panel.request<typeof users.value>('GET', '/queues')
+      users.value = await requestEditor<typeof users.value>(panel, 'GET', '/queues')
     }
     // Wait for both reads so a failure in one tab cannot leave the other request running.
     const results = await Promise.allSettled([readUsers(), scan()])
@@ -109,8 +113,8 @@ function openDialog() {
 }
 
 function pickDirectory() {
-  return panel.run(async () => {
-    const path = await panel.pickPath('folder', pickedDir.value)
+  return run(async () => {
+    const { path } = await panel.pickPath({ mode: 'folder', defaultPath: pickedDir.value })
     if (path) await scan(path)
   })
 }
@@ -118,19 +122,18 @@ function pickDirectory() {
 function apply() {
   if (!canApply.value) return
   applying.value = true
-  return panel
-    .run(async () => {
+  return run(async () => {
       if (sourceKind.value === 'users' && pickedUser.value) {
         await props.replaceQueue(pickedUser.value)
       } else {
-        const { data } = await panel.request<{
+        const { data } = await requestEditor<{
           data: { result: MaaFWShellInstanceImportItem | null; snapshot: MaaFWTaskSnapshot | null }
-        }>('POST', '/shell/apply', { instance: picked.value, path: pickedDir.value })
+        }>(panel, 'POST', '/shell/apply', { instance: picked.value, path: pickedDir.value })
         if (!data.result?.success || !data.snapshot) {
           throw new Error(data.result?.error || t('shellQueueImportFailed'))
         }
         emit('imported', data.snapshot)
-        panel.host.notify(
+        panel.notify(
           'success',
           t('shellQueueImportDone', { count: data.result.importedTaskCount ?? 0 })
         )

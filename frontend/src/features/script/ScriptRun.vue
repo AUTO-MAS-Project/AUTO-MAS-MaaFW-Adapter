@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import type { PluginPanelContext } from '@auto-mas/host'
+import { useOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
+import { requireSaved } from '../../shared/requireSaved'
 import { computed, reactive, ref, watch } from 'vue'
 import { SettingOutlined } from '@ant-design/icons-vue'
 import { SectionCard } from '@auto-mas/ui'
-import type { Panel } from '../../shared/bridge'
 import ConfigField from './ConfigField.vue'
 import {
   buildPeriodTaskOptions,
@@ -15,17 +18,18 @@ import { parseTaskLimitOverrides, stringifyTaskLimitOverrides } from './taskTime
 import type { MaaFWInterfacePreviewData } from '../../shared/types'
 
 const props = defineProps<{
-  panel: Panel
+  panel: PluginPanelContext
   preview: MaaFWInterfacePreviewData | null
 }>()
 const { panel } = props
-const { t } = panel
+const { run, disabled, working } = useOperationFeedback()
+const t = panelTranslator(panel)
 
 const taskOptions = computed(() => buildPeriodTaskOptions(props.preview?.tasks ?? []))
-const limits = computed(() => parseTaskLimitOverrides(panel.value('Run', 'TaskTimeLimitOverrides')))
+const limits = computed(() => parseTaskLimitOverrides(panel.values.value.Run?.['TaskTimeLimitOverrides']))
 const overrideCount = computed(() => Object.keys(limits.value).length)
-const defaultMinutes = computed(() => Number(panel.value('Run', 'TaskTimeLimit') ?? 0))
-const loopGuard = computed(() => Boolean(panel.value('Run', 'LoopGuard')))
+const defaultMinutes = computed(() => Number(panel.values.value.Run?.['TaskTimeLimit'] ?? 0))
+const loopGuard = computed(() => Boolean(panel.values.value.Run?.['LoopGuard']))
 
 const limitModalOpen = ref(false)
 const limitSearch = ref('')
@@ -61,15 +65,15 @@ watch(limitModalOpen, open => {
 })
 
 function periodValues(field: PeriodKey) {
-  return parseTaskNameList(panel.value('Run', field))
+  return parseTaskNameList(panel.values.value['Run']?.[field])
 }
 
 function updatePeriod(field: PeriodKey, selected: unknown) {
   const values = Array.isArray(selected) ? selected.map(String) : []
   const known = new Set(taskOptions.value.map(option => option.value))
-  const hidden = parseTaskNameList(panel.value('Run', field)).filter(name => !known.has(name))
-  return panel.run(() =>
-    panel.saveField('Run', field, stringifyTaskNameList([...values, ...hidden]))
+  const hidden = parseTaskNameList(panel.values.value['Run']?.[field]).filter(name => !known.has(name))
+  return run(async () =>
+    requireSaved(await panel.saveConfig([{ group: 'Run', field, value: stringifyTaskNameList([...values, ...hidden]) }], 'commit'))
   )
 }
 
@@ -82,7 +86,7 @@ function resetAllDrafts() {
 }
 
 function saveLimitModal() {
-  return panel.run(async () => {
+  return run(async () => {
     const next: Record<string, number> = {}
     for (const [name, value] of Object.entries(draftLimits)) {
       if (typeof value === 'number' && !Number.isNaN(value) && value >= 0) {
@@ -99,7 +103,7 @@ function saveLimitModal() {
     if (loopGuardDraft.value !== loopGuard.value) {
       changes.push({ group: 'Run', field: 'LoopGuard', value: loopGuardDraft.value })
     }
-    await panel.save(changes)
+    requireSaved(await panel.saveConfig(changes, 'commit'))
     limitModalOpen.value = false
   })
 }
@@ -132,7 +136,7 @@ function saveLimitModal() {
             mode="multiple"
             size="large"
             :options="taskOptions"
-            :disabled="panel.disabled.value || !taskOptions.length"
+            :disabled="disabled || !taskOptions.length"
             option-filter-prop="label"
             show-search
             max-tag-count="responsive"
@@ -158,7 +162,7 @@ function saveLimitModal() {
             <a-button
               size="large"
               class="maafw-path-btn"
-              :disabled="panel.disabled.value || !taskOptions.length"
+              :disabled="disabled || !taskOptions.length"
               @click="limitModalOpen = true"
             >
               <template #icon><SettingOutlined /></template>
@@ -174,13 +178,13 @@ function saveLimitModal() {
     v-model:open="limitModalOpen"
     :title="t('taskLimits')"
     :width="560"
-    :confirm-loading="panel.working.value"
+    :confirm-loading="working"
     @ok="saveLimitModal"
   >
     <div class="maafw-limit-modal">
       <div class="maafw-limit-row maafw-loop-guard-row">
         <span class="maafw-limit-name">{{ t('LoopGuard') }}</span>
-        <a-switch v-model:checked="loopGuardDraft" :disabled="panel.disabled.value" />
+        <a-switch v-model:checked="loopGuardDraft" :disabled="disabled" />
       </div>
 
       <div class="maafw-limit-toolbar">
@@ -192,7 +196,7 @@ function saveLimitModal() {
         <a-button
           type="link"
           size="small"
-          :disabled="!anyDraftChanged || panel.disabled.value"
+          :disabled="!anyDraftChanged || disabled"
           @click="resetAllDrafts"
         >
           {{ t('reset') }}
@@ -219,7 +223,7 @@ function saveLimitModal() {
             :min="0"
             :max="9999"
             :precision="0"
-            :disabled="panel.disabled.value"
+            :disabled="disabled"
             :placeholder="String(defaultMinutes)"
             style="width: 112px; flex: none"
             @update:value="(val: number | string | null) => setDraftMinutes(item.value, val)"

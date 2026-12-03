@@ -159,7 +159,7 @@ const handleContentClick = (event: MouseEvent) => {
 
   if (!link?.href) return
 
-  panel.host.openExternal(link.href)
+  panel.openExternal(link.href)
 }
 </script>
 

@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import type { PluginPanelContext } from '@auto-mas/host'
+import { useOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
+import { requireSaved } from '../../shared/requireSaved'
 import { computed, ref } from 'vue'
 import { KeyOutlined, UndoOutlined } from '@ant-design/icons-vue'
-import type { Panel } from '../../shared/bridge'
 import {
   collectHotkeyOptions,
   effectiveHotkeyValues,
@@ -19,15 +22,16 @@ import {
 import type { MaaFWInterfacePreviewData, MaaFWOptionInfo } from '../../shared/types'
 
 const { panel, preview, controller, resource } = defineProps<{
-  panel: Panel
+  panel: PluginPanelContext
   preview: MaaFWInterfacePreviewData
   controller: string
   resource: string
 }>()
-const { t } = panel
+const t = panelTranslator(panel)
+const { run, disabled } = useOperationFeedback()
 const modalOpen = ref(false)
 const options = computed(() => collectHotkeyOptions(preview, controller, resource))
-const stored = computed(() => parseHotkeyMap(String(panel.value('Game', 'Hotkeys') ?? '')))
+const stored = computed(() => parseHotkeyMap(String(panel.values.value.Game?.Hotkeys ?? '')))
 const values = computed(() => effectiveHotkeyValues(options.value, stored.value))
 const totalHotkeys = computed(() =>
   options.value.reduce((count, item) => count + item.hotkeys.length, 0)
@@ -35,7 +39,7 @@ const totalHotkeys = computed(() =>
 type Hotkey = MaaFWOptionInfo['hotkeys'][number]
 
 function save(option: MaaFWOptionInfo, field: Hotkey, value: string) {
-  return panel.run(async () => {
+  return run(async () => {
     if (
       value &&
       (!isStorableHotkey(value) || hotkeyModifierProblem(parseHotkey(value), field.modifierCount))
@@ -48,11 +52,7 @@ function save(option: MaaFWOptionInfo, field: Hotkey, value: string) {
         [field.name]: canonicalHotkey(value || field.default),
       },
     }
-    await panel.saveField(
-      'Game',
-      'Hotkeys',
-      JSON.stringify(mergeHotkeyMap(stored.value, [option], next))
-    )
+    requireSaved(await panel.saveConfig([{ group: 'Game', field: 'Hotkeys', value: JSON.stringify(mergeHotkeyMap(stored.value, [option], next)) }], 'commit'))
   })
 }
 
@@ -62,13 +62,13 @@ function capture(event: KeyboardEvent, option: MaaFWOptionInfo, field: Hotkey) {
   const combo = hotkeyFromKeyboardEvent(event)
   if (combo.kind === 'combo') void save(option, field, formatHotkey(combo.keys))
   if (combo.kind === 'unsupported' || combo.kind === 'too-many-modifiers')
-    panel.host.notify('warning', t('invalidHotkey'))
+    panel.notify('warning', t('invalidHotkey'))
 }
 </script>
 
 <template>
   <a-form-item v-if="options.length" :label="t('hotkeys')">
-    <a-button size="large" :disabled="panel.disabled.value" @click="modalOpen = true">
+    <a-button size="large" :disabled="disabled" @click="modalOpen = true">
       <template #icon><KeyOutlined /></template>
       {{ t('hotkeys') }} ({{ totalHotkeys }})
     </a-button>
@@ -91,7 +91,7 @@ function capture(event: KeyboardEvent, option: MaaFWOptionInfo, field: Hotkey) {
                   size="large"
                   :value="values[option.name]?.[field.name]"
                   :placeholder="t('recordHotkey')"
-                  :disabled="panel.disabled.value"
+                  :disabled="disabled"
                   readonly
                   @keydown="capture($event, option, field)"
                 />
@@ -99,7 +99,7 @@ function capture(event: KeyboardEvent, option: MaaFWOptionInfo, field: Hotkey) {
                   <a-button
                     size="large"
                     class="maafw-path-btn"
-                    :disabled="panel.disabled.value"
+                    :disabled="disabled"
                     @click="save(option, field, '')"
                   >
                     <template #icon><UndoOutlined /></template>

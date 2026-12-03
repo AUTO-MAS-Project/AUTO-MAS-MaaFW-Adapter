@@ -30,6 +30,7 @@
 </template>
 
 <script setup lang="ts">
+import { panelTranslator } from '../../shared/translatePanel'
 import { queuePanelKey } from './queuePanel'
 import { inject } from 'vue'
 import { BookOutlined, ThunderboltOutlined } from '@ant-design/icons-vue'
@@ -51,7 +52,7 @@ defineProps<{
   disabled?: boolean
 }>()
 
-const { t } = inject(queuePanelKey)!
+const t = panelTranslator(inject(queuePanelKey)!)
 </script>
 
 <style scoped>

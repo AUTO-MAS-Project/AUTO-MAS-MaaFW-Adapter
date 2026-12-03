@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { panelTranslator } from '../../shared/translatePanel'
 import { computed, inject } from 'vue'
 import { queuePanelKey } from './queuePanel'
 
@@ -8,7 +9,7 @@ const props = defineProps<{
   resource: string
   hiddenTasks: string[]
 }>()
-const { t } = inject(queuePanelKey)!
+const t = panelTranslator(inject(queuePanelKey)!)
 const contextText = computed(() =>
   [
     props.controller &&
