@@ -28,6 +28,7 @@
 </template>
 
 <script setup lang="ts">
+import { panelTranslator } from '../../shared/translatePanel'
 import { queuePanelKey } from './queuePanel'
 import { inject, computed } from 'vue'
 import type { MaaFWOptionInfo, MaaFWTaskOptionValue } from '../../shared/types'
@@ -50,7 +51,7 @@ const props = defineProps<{
   value: MaaFWTaskOptionValue | undefined
 }>()
 
-const { t } = inject(queuePanelKey)!
+const t = panelTranslator(inject(queuePanelKey)!)
 
 const selectedCaseDescriptions = computed(() => {
   const { option, value } = props

@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import type { PluginPanelContext } from '@auto-mas/host'
+import { provideOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
+import { requestEditor } from '../../shared/requestEditor'
+import { requireSaved } from '../../shared/requireSaved'
 import { computed, onMounted, onUnmounted, provide, ref, shallowRef, watch } from 'vue'
 import draggable from 'vuedraggable'
 import { HistoryOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import { NoData, SectionCard } from '@auto-mas/ui'
-import { usePanel, type HostPluginPanelContext } from '../../shared/bridge'
 import {
   isSupportedMaaFWControllerType,
   type MaaFWInterfacePreviewData,
@@ -74,18 +78,26 @@ type Context = {
   preview: MaaFWInterfacePreviewData | null
 }
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
-const panel = usePanel(props.panel)
+const props = defineProps<{ panel: PluginPanelContext }>()
+const { panel } = props
 provide(queuePanelKey, panel)
 const { assetUrl, clearAssets } = provideMaaFWAssets(panel)
-const { t, disabled, error } = panel
+const t = panelTranslator(panel)
+const { disabled, error, run } = provideOperationFeedback(
+  () => panel.locked.value || panel.busy.value,
+  message => panel.notify('error', message)
+)
 
 const context = shallowRef<Context>()
+let contextRequest = 0
 const loadingContext = ref(true)
 const preview = computed(() => context.value?.preview ?? null)
 const tasks = computed(() => new Map(preview.value?.tasks.map(task => [task.name, task])))
 const optionMap = computed(() => new Map(preview.value?.options.map(opt => [opt.name, opt])))
-const sourceSnapshot = computed(() => panel.value('Task', 'TaskSnapshot'))
+const sourceSnapshot = computed(() => {
+  void panel.configRevision.value
+  return panel.values.value.Task?.TaskSnapshot
+})
 const importedSnapshot = shallowRef<MaaFWTaskSnapshot>()
 watch(sourceSnapshot, () => {
   importedSnapshot.value = undefined
@@ -204,7 +216,7 @@ const draggableItems = computed({
       items.map(item => item.id),
       pretask
     )
-    if (taskOrder) void panel.run(() => save({ ...snapshot.value, taskOrder }))
+    if (taskOrder) void run(() => save({ ...snapshot.value, taskOrder }))
   },
 })
 
@@ -331,8 +343,8 @@ async function handleContextMenuClick({ key }: { key: string | number }) {
     renameDraft.value = maafwQueueEntryBaseName(item)
     renameOpen.value = true
   } else if (key === 'delete') {
-    await panel.run(async () => {
-      if (await panel.confirm(t('deleteThisTask2'), true)) await remove(item.id)
+    await run(async () => {
+      if ((await panel.confirm({ message: t('deleteThisTask2'), danger: true })).confirmed) await remove(item.id)
     })
   }
 }
@@ -349,28 +361,36 @@ function confirmRename() {
     task.label || task.name
   )
   renameOpen.value = false
-  return panel.run(() => save({ ...snapshot.value, taskLabels }))
+  return run(() => save({ ...snapshot.value, taskLabels }))
 }
 
 async function reload() {
-  const revision = props.panel.configRevision.value
-  const next = await panel.request<Context>('GET')
-  if (revision === props.panel.configRevision.value) {
+  const request = ++contextRequest
+  const revision = panel.configRevision.value
+  const isCurrent = () => request === contextRequest && revision === panel.configRevision.value
+  try {
+    const next = await requestEditor<Context>(panel, 'GET')
+    if (!isCurrent()) return
     context.value = next
     clearAssets()
+  } catch (cause) {
+    if (isCurrent()) throw cause
   }
 }
-const stopReload = props.panel.onConfigReloaded(() => {
+const stopReload = panel.onConfigReloaded(() => {
   importedSnapshot.value = undefined
   void reload().catch(cause => {
     const detail = cause instanceof Error ? cause.message : String(cause)
     error.value = detail
-    panel.host.notify('error', detail)
+    panel.notify('error', detail)
   })
 })
-onUnmounted(stopReload)
+onUnmounted(() => {
+  contextRequest++
+  stopReload()
+})
 onMounted(async () => {
-  await panel.run(reload)
+  await run(reload)
   loadingContext.value = false
 })
 
@@ -383,7 +403,7 @@ async function save(next: MaaFWTaskSnapshot, preset?: string) {
     },
   ]
   if (preset !== undefined) changes.push({ group: 'Task', field: 'SelectedPreset', value: preset })
-  await panel.save(changes)
+  requireSaved(await panel.saveConfig(changes, 'commit'))
   importedSnapshot.value = undefined
 }
 
@@ -391,7 +411,7 @@ function addTask(path: unknown) {
   if (!Array.isArray(path)) return
   const task = activeByName.value.get(path.at(-1))
   if (!task) return
-  return panel.run(async () => {
+  return run(async () => {
     const next = snapshot.value
     const remaining = MAAFW_MAX_TASK_REPEAT_COUNT - countFor(task.name)
     if (remaining <= 0) return
@@ -413,7 +433,7 @@ function addTask(path: unknown) {
 }
 
 function toggleChecked(id: string) {
-  return panel.run(() =>
+  return run(() =>
     save({
       ...snapshot.value,
       taskChecked: {
@@ -425,7 +445,7 @@ function toggleChecked(id: string) {
 }
 
 function duplicate(id: string) {
-  return panel.run(async () => {
+  return run(async () => {
     const result = duplicateMaaFWQueuedTask(snapshot.value, id, nameOf(id))
     if (!result) return
     await save(result.snapshot)
@@ -445,7 +465,7 @@ function move(id: string, offset: -1 | 1) {
     order,
     pretask
   )
-  if (taskOrder) return panel.run(() => save({ ...snapshot.value, taskOrder }))
+  if (taskOrder) return run(() => save({ ...snapshot.value, taskOrder }))
 }
 
 async function remove(id: string) {
@@ -465,7 +485,7 @@ async function remove(id: string) {
 }
 
 function updateWeekdays(id: string, days: number[]) {
-  return panel.run(() =>
+  return run(() =>
     save({ ...snapshot.value, ...applyMaaFWTaskWeekdaysSelection(snapshot.value, id, days) })
   )
 }
@@ -523,10 +543,10 @@ const presetTemplates = computed(() => {
 })
 
 function applyPreset(name: string) {
-  return panel.run(async () => {
+  return run(async () => {
     const template = presetTemplates.value.find(item => item.preset.name === name)
     if (!template?.queue || template.unavailable) return
-    if (!(await panel.confirm(t('confirmReplace')))) return
+    if (!((await panel.confirm({ message: t('confirmReplace') })).confirmed)) return
     const { source, queue } = template
     const next = buildProjectPresetAppliedSnapshot(
       queue.entries,
@@ -550,13 +570,13 @@ async function replaceQueue(source: MaaFWQueueSource) {
   const next = buildMaaFWQueueReplacement(source, snapshot.value, pretask, passwords.value)
   await save({ ...next, globalOptions: snapshot.value.globalOptions }, '')
   selectTask(visibleOrder.value[0] ?? '')
-  if (source.invalidCount) panel.announce('unavailableSkipped', 'info')
+  if (source.invalidCount) panel.notify('info', t('unavailableSkipped'))
 }
 
 function applyTemplate(name: string) {
-  return panel.run(async () => {
+  return run(async () => {
     const source = queueTemplates.value.find(template => template.name === name)
-    if (!source?.entries.length || !(await panel.confirm(t('confirmReplace')))) return
+    if (!source?.entries.length || !((await panel.confirm({ message: t('confirmReplace') })).confirmed)) return
     await replaceQueue(source)
     templateOpen.value = false
   })
@@ -565,7 +585,7 @@ function applyTemplate(name: string) {
 async function persistTemplates(next: MaaFWQueueTemplate[] | null) {
   const current = context.value
   if (!current || !next) throw new Error(t('invalidTemplateName'))
-  const result = await panel.request<{ templates: string }>('PUT', '/templates', {
+  const result = await requestEditor<{ templates: string }>(panel, 'PUT', '/templates', {
     before: current.templates,
     templates: next,
   })
@@ -573,7 +593,7 @@ async function persistTemplates(next: MaaFWQueueTemplate[] | null) {
 }
 
 function saveTemplate(name: string) {
-  return panel.run(() => {
+  return run(() => {
     const { taskOptions, taskLabels, taskChecked, taskSchedules } = snapshot.value
     const next = buildMaaFWQueueTemplateSnapshot(
       draft.value.entries,
@@ -710,7 +730,7 @@ function applyImportedSnapshot(value: MaaFWTaskSnapshot) {
                       @open-menu="openRowMenu(element.id)"
                       @toggle-checked="toggleChecked(element.id)"
                       @move="move(element.id, $event)"
-                      @delete="panel.run(() => remove(element.id))"
+                      @delete="run(() => remove(element.id))"
                     />
                   </template>
                 </draggable>
@@ -755,7 +775,7 @@ function applyImportedSnapshot(value: MaaFWTaskSnapshot) {
             :resource="resourceName"
             :save="save"
             @weekdays-update="updateWeekdays"
-            @delete="id => panel.run(() => remove(id))"
+            @delete="id => run(() => remove(id))"
           />
         </a-col>
       </a-row>
@@ -771,10 +791,10 @@ function applyImportedSnapshot(value: MaaFWTaskSnapshot) {
         @apply-queue-template="applyTemplate"
         @rename-queue-template="
           (name, nextName) =>
-            panel.run(() => persistTemplates(renameMaaFWQueueTemplate(templates, name, nextName)))
+            run(() => persistTemplates(renameMaaFWQueueTemplate(templates, name, nextName)))
         "
         @delete-queue-template="
-          name => panel.run(() => persistTemplates(removeMaaFWQueueTemplate(templates, name)))
+          name => run(() => persistTemplates(removeMaaFWQueueTemplate(templates, name)))
         "
       />
       <a-modal

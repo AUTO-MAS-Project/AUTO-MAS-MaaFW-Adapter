@@ -15,6 +15,7 @@
 </template>
 
 <script setup lang="ts">
+import { panelTranslator } from '../../shared/translatePanel'
 import { queuePanelKey } from './queuePanel'
 import { inject } from 'vue'
 import { ControlOutlined } from '@ant-design/icons-vue'
@@ -27,7 +28,7 @@ const emit = defineEmits<{
   select: []
 }>()
 
-const { t } = inject(queuePanelKey)!
+const t = panelTranslator(inject(queuePanelKey)!)
 </script>
 
 <style scoped src="./maafwQueueRow.css"></style>

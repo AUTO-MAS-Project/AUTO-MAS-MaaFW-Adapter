@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { computed } from 'vue'
 import { BasicInfoBlock, NotifyBlock, ScriptHooksBlock } from '@auto-mas/blocks'
 import UserPanel from '../features/queue/UserPanel.vue'
-import type { HostPluginPanelContext } from '../shared/bridge'
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
+const props = defineProps<{ panel: PluginPanelContext }>()
+const panel = usePanel(props.panel)
 const extraFields = computed(() => {
   const { locale, t } = props.panel
   void locale.value

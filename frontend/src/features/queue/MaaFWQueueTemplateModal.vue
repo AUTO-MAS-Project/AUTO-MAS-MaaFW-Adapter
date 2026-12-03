@@ -17,7 +17,7 @@
         v-if="activeTab === 'mine'"
         type="dashed"
         class="queue-template-save-button"
-        :disabled="panel.disabled.value || draft.length === 0"
+        :disabled="disabled || draft.length === 0"
         @click="openSaveDialog"
       >
         <template #icon>
@@ -41,13 +41,13 @@
           <template #actions>
             <a-button
               type="primary"
-              :disabled="panel.disabled.value || template.entries.length === 0"
+              :disabled="disabled || template.entries.length === 0"
               @click="emit('applyQueueTemplate', template.name)"
             >
               {{ t('queueTemplateApply') }}
             </a-button>
             <a-dropdown :trigger="['click']">
-              <a-button :disabled="panel.disabled.value" :aria-label="t('more')">
+              <a-button :disabled="disabled" :aria-label="t('more')">
                 <template #icon>
                   <EllipsisOutlined />
                 </template>
@@ -89,7 +89,7 @@
           <a-button
             v-else
             type="primary"
-            :disabled="panel.disabled.value"
+            :disabled="disabled"
             @click="emit('applyPresetTemplate', template.preset.name)"
           >
             {{ t('applyPreset2') }}
@@ -130,6 +130,8 @@
 </template>
 
 <script setup lang="ts">
+import { useOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
 import { queuePanelKey } from './queuePanel'
 import { inject, computed, ref, watch } from 'vue'
 import { AppModal, NoData } from '@auto-mas/ui'
@@ -165,7 +167,8 @@ const emit = defineEmits<{
 type TemplateTab = 'mine' | 'presets'
 
 const panel = inject(queuePanelKey)!
-const { t } = panel
+const t = panelTranslator(panel)
+const { disabled } = useOperationFeedback()
 
 const openModel = computed({
   get: () => props.open,
@@ -232,7 +235,11 @@ const submitName = () => {
 }
 
 const confirmDelete = async (name: string) => {
-  if (await panel.confirm(t('queueTemplateDeleteConfirm', { name }), true)) {
+  const { confirmed } = await panel.confirm({
+    message: t('queueTemplateDeleteConfirm', { name }),
+    danger: true,
+  })
+  if (confirmed) {
     emit('deleteQueueTemplate', name)
   }
 }

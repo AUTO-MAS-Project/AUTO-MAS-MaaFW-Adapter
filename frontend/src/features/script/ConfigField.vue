@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import type { PluginPanelContext, PluginPanelValue } from '@auto-mas/host'
+import { useOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
+import { requireSaved } from '../../shared/requireSaved'
 import { computed, ref, watch } from 'vue'
 import { FolderOpenOutlined, QuestionCircleOutlined } from '@ant-design/icons-vue'
 import { SwitchTile } from '@auto-mas/ui'
-import type { Panel, Value } from '../../shared/bridge'
 
 const props = defineProps<{
-  panel: Panel
+  panel: PluginPanelContext
   group: string
   field: string
   kind?: 'file' | 'number' | 'select' | 'toggle'
@@ -16,8 +19,13 @@ const props = defineProps<{
   max?: number
 }>()
 
-const currentValue = computed(() => props.panel.value(props.group, props.field))
-const fieldError = computed(() => props.panel.fieldError(props.group, props.field))
+const t = panelTranslator(props.panel)
+const { run, disabled } = useOperationFeedback()
+const currentValue = computed(() => {
+  void props.panel.configRevision.value
+  return props.panel.values.value[props.group]?.[props.field]
+})
+const fieldError = computed(() => props.panel.fieldErrors.value[`${props.group}.${props.field}`])
 const textDraft = ref(String(currentValue.value ?? ''))
 const numberDraft = ref<number | null>(
   typeof currentValue.value === 'number' ? currentValue.value : null
@@ -28,9 +36,14 @@ watch(currentValue, next => {
   numberDraft.value = typeof next === 'number' ? next : null
 })
 
-function save(value: Value) {
+async function saveField(value: PluginPanelValue) {
+  const { panel, group, field } = props
+  requireSaved(await panel.saveConfig([{ group, field, value }], 'commit'))
+}
+
+function save(value: PluginPanelValue) {
   if (value === currentValue.value) return
-  return props.panel.run(() => props.panel.saveField(props.group, props.field, value))
+  return run(() => saveField(value))
 }
 
 function commitText() {
@@ -44,13 +57,13 @@ function commitNumber() {
 }
 
 function pick() {
-  return props.panel.run(async () => {
-    const current = props.panel.value(props.group, props.field)
-    const path = await props.panel.pickPath(
-      'file',
-      typeof current === 'string' ? current : undefined
-    )
-    if (path) await props.panel.saveField(props.group, props.field, path)
+  return run(async () => {
+    const current = currentValue.value
+    const { path } = await props.panel.pickPath({
+      mode: 'file',
+      defaultPath: typeof current === 'string' ? current : undefined,
+    })
+    if (path) await saveField(path)
   })
 }
 </script>
@@ -58,10 +71,10 @@ function pick() {
 <template>
   <SwitchTile
     v-if="kind === 'toggle'"
-    :title="panel.t(field)"
+    :title="t(field)"
     :description="hint"
     :checked="currentValue === true"
-    :disabled="panel.disabled.value"
+    :disabled="disabled"
     @change="(checked: boolean) => save(checked)"
   />
   <a-form-item
@@ -72,23 +85,23 @@ function pick() {
     <template #label>
       <a-tooltip v-if="hint" :title="hint">
         <span class="maafw-form-label">
-          {{ panel.t(field) }}
+          {{ t(field) }}
           <QuestionCircleOutlined class="maafw-help-icon" aria-hidden="true" />
         </span>
       </a-tooltip>
-      <span v-else class="maafw-form-label">{{ panel.t(field) }}</span>
+      <span v-else class="maafw-form-label">{{ t(field) }}</span>
     </template>
 
     <a-select
       v-if="kind === 'select'"
       size="large"
       :value="currentValue ? String(currentValue) : undefined"
-      :disabled="panel.disabled.value"
+      :disabled="disabled"
       style="width: 100%"
       @change="(val: unknown) => save(String(val ?? ''))"
     >
       <a-select-option v-for="choice in choices" :key="choice" :value="choice">
-        {{ panel.t(choice) }}
+        {{ t(choice) }}
       </a-select-option>
     </a-select>
 
@@ -96,15 +109,15 @@ function pick() {
       <a-input
         v-model:value="textDraft"
         size="large"
-        :disabled="panel.disabled.value"
+        :disabled="disabled"
         :placeholder="placeholder"
         allow-clear
         @blur="commitText"
         @press-enter="commitText"
       />
-      <a-button size="large" class="maafw-path-btn" :disabled="panel.disabled.value" @click="pick">
+      <a-button size="large" class="maafw-path-btn" :disabled="disabled" @click="pick">
         <template #icon><FolderOpenOutlined /></template>
-        {{ panel.t('browse') }}
+        {{ t('browse') }}
       </a-button>
     </a-input-group>
 
@@ -114,7 +127,7 @@ function pick() {
       size="large"
       :min="min"
       :max="max"
-      :disabled="panel.disabled.value"
+      :disabled="disabled"
       style="width: 100%"
       @blur="commitNumber"
       @press-enter="commitNumber"
@@ -124,7 +137,7 @@ function pick() {
       v-else
       v-model:value="textDraft"
       size="large"
-      :disabled="panel.disabled.value"
+      :disabled="disabled"
       :placeholder="placeholder"
       allow-clear
       @blur="commitText"

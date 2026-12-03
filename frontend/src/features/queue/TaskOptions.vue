@@ -229,6 +229,8 @@
 </template>
 
 <script setup lang="ts">
+import { useOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
 import { computed, onUnmounted, ref } from 'vue'
 import { NoData } from '@auto-mas/ui'
 import { useMaaFWAssets } from './queuePanel'
@@ -258,7 +260,8 @@ import type {
 } from '../../shared/types'
 
 const { panel, assetUrl: resolveMaaFWAssetUrl } = useMaaFWAssets()
-const { t, disabled } = panel
+const t = panelTranslator(panel)
+const { disabled, run } = useOperationFeedback()
 
 defineOptions({
   name: 'TaskOptions',
@@ -295,7 +298,7 @@ const passwordDrafts = ref<Record<string, string>>({})
 // 数字 / 文本字段正在输入、还没提交的值，键同上；失焦 / 回车时提交。
 const inputDrafts = ref<Record<string, string>>({})
 onUnmounted(
-  panel.host.onConfigReloaded(() => {
+  panel.onConfigReloaded(() => {
     inputDrafts.value = {}
     passwordDrafts.value = {}
   })
@@ -408,7 +411,7 @@ const saveOptionValue = (optionName: string, value: MaaFWTaskOptionValue) =>
   props.save({ ...props.values, [optionName]: value })
 
 const emitOptionValue = (optionName: string, value: MaaFWTaskOptionValue) =>
-  panel.run(() => saveOptionValue(optionName, value))
+  run(() => saveOptionValue(optionName, value))
 
 const saveInputField = async (
   option: MaaFWOptionInfo,
@@ -444,7 +447,7 @@ const handleInputBooleanChange = (
   input: MaaFWOptionInputInfo,
   checked: unknown
 ) =>
-  panel.run(() => saveInputField(optionMap.value.get(optionName)!, input, String(Boolean(checked))))
+  run(() => saveInputField(optionMap.value.get(optionName)!, input, String(Boolean(checked))))
 
 // a-input-number 清空时给 null：草稿记成空串，提交时按「用项目默认值」处理
 const setInputDraft = (optionName: string, inputName: string, value: unknown) => {
@@ -471,7 +474,7 @@ const commitInputDraft = (optionName: string, input: MaaFWOptionInputInfo) => {
     dropInputDraft(key)
     return
   }
-  return panel.run(async () => {
+  return run(async () => {
     await saveInputField(option, input, draft)
     dropInputDraft(key)
   })
@@ -480,14 +483,14 @@ const commitInputDraft = (optionName: string, input: MaaFWOptionInputInfo) => {
 const getPathKind = maafwInputPathKind
 
 const pickInputPath = (optionName: string, input: MaaFWOptionInputInfo) =>
-  panel.run(async () => {
+  run(async () => {
     const option = optionMap.value.get(optionName)!
     const kind = getPathKind(input)
     if (!kind) return
-    const path = await panel.pickPath(
-      kind === 'file' ? 'file' : 'folder',
-      getTextInputValue(option, input)
-    )
+    const { path } = await panel.pickPath({
+      mode: kind === 'file' ? 'file' : 'folder',
+      defaultPath: getTextInputValue(option, input),
+    })
     if (!path) return
     setInputDraft(optionName, input.name, path)
     await saveInputField(option, input, path)
@@ -523,14 +526,14 @@ const commitPasswordDraft = (optionName: string, inputItem: MaaFWOptionInputInfo
   const key = passwordDraftKey(optionName, inputItem.name)
   const draft = passwordDrafts.value[key]
   if (!draft) return
-  return panel.run(async () => {
+  return run(async () => {
     await saveInputField(optionMap.value.get(optionName)!, inputItem, draft)
     dropPasswordDraft(key)
   })
 }
 
 const clearPassword = (optionName: string, inputItem: MaaFWOptionInputInfo) =>
-  panel.run(async () => {
+  run(async () => {
     const option = optionMap.value.get(optionName)!
     await saveOptionValue(optionName, { ...getInputValueObject(option), [inputItem.name]: '' })
     dropPasswordDraft(passwordDraftKey(optionName, inputItem.name))

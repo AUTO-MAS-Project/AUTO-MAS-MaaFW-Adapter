@@ -1,10 +1,11 @@
+import type { PluginPanelContext } from '@auto-mas/host'
+import { requestEditor } from '../../shared/requestEditor'
 import { inject, provide, ref, shallowReactive, type InjectionKey } from 'vue'
-import type { Panel } from '../../shared/bridge'
 
-export const queuePanelKey: InjectionKey<Panel> = Symbol('MaaFW queue panel')
+export const queuePanelKey: InjectionKey<PluginPanelContext> = Symbol('MaaFW queue panel')
 const assetUrlKey: InjectionKey<(path?: string | null) => string> = Symbol('MaaFW queue assets')
 
-export function provideMaaFWAssets(panel: Panel) {
+export function provideMaaFWAssets(panel: PluginPanelContext) {
   const assets = shallowReactive(new Map<string, string>())
   const pending = new Set<string>()
   const revision = ref(0)
@@ -17,7 +18,7 @@ export function provideMaaFWAssets(panel: Panel) {
     if (assets.has(path)) return assets.get(path)!
     if (!pending.has(path)) {
       pending.add(path)
-      void panel.request<{ url: string | null }>('POST', '/asset', { path }).then(
+      void requestEditor<{ url: string | null }>(panel, 'POST', '/asset', { path }).then(
         ({ url }) => {
           if (requestedRevision !== revision.value) return
           pending.delete(path)
@@ -27,7 +28,7 @@ export function provideMaaFWAssets(panel: Panel) {
           if (requestedRevision !== revision.value) return
           pending.delete(path)
           assets.set(path, '')
-          panel.host.notify('error', error.message)
+          panel.notify('error', error.message)
         }
       )
     }
