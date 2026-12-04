@@ -252,5 +252,7 @@
   "plugins.maafw_adapter.panel.taskQueueConfiguration": "任务队列配置",
   "plugins.maafw_adapter.panel.taskUngrouped": "未分组",
   "plugins.maafw_adapter.panel.unknownType": "未知",
-  "plugins.maafw_adapter.panel.yes": "是"
+  "plugins.maafw_adapter.panel.yes": "是",
+  "plugins.maafw_adapter.scripts.type.MaaFW": "MFW脚本（适用于maa类）",
+  "plugins.maafw_adapter.scripts.create.typeDesc.MaaFW": "运行任何带 interface.json 的 MaaFramework 项目"
 }
