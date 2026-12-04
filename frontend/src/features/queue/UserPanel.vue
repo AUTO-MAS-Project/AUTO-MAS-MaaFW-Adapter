@@ -542,11 +542,15 @@ const presetTemplates = computed(() => {
   return result
 })
 
+const confirmQueueReplacement = async () =>
+  !snapshot.value.taskOrder.length ||
+  (await panel.confirm({ message: t('confirmReplace') })).confirmed
+
 function applyPreset(name: string) {
   return run(async () => {
     const template = presetTemplates.value.find(item => item.preset.name === name)
     if (!template?.queue || template.unavailable) return
-    if (!((await panel.confirm({ message: t('confirmReplace') })).confirmed)) return
+    if (!(await confirmQueueReplacement())) return
     const { source, queue } = template
     const next = buildProjectPresetAppliedSnapshot(
       queue.entries,
@@ -576,7 +580,7 @@ async function replaceQueue(source: MaaFWQueueSource) {
 function applyTemplate(name: string) {
   return run(async () => {
     const source = queueTemplates.value.find(template => template.name === name)
-    if (!source?.entries.length || !((await panel.confirm({ message: t('confirmReplace') })).confirmed)) return
+    if (!source?.entries.length || !(await confirmQueueReplacement())) return
     await replaceQueue(source)
     templateOpen.value = false
   })
