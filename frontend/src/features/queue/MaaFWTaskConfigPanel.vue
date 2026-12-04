@@ -90,23 +90,16 @@ const settings = computed(() =>
         </div>
         <div class="selected-task-meta">{{ meta }}</div>
       </div>
-      <ConfirmActionButton
-        risk="low"
-        tone="danger"
-        type="text"
-        size="small"
-        class="delete-task-button"
-        :title="t('deleteThisTask2')"
-        :ok-text="t('ok')"
-        :cancel-text="t('cancel')"
-        :disabled="disabled"
-        :confirm="() => emit('delete', selectedTaskId)"
-      >
-        <template #icon><DeleteOutlined /></template>
-        {{ t('queueTaskDelete') }}
-      </ConfirmActionButton>
     </div>
     <template v-if="task">
+      <MaaFWTaskWeekdaysField
+        v-if="task.entry !== 'MXU_PRETASK'"
+        :key="`weekdays-${selectedTaskId}`"
+        class="selected-task-weekdays"
+        :weekdays="maafwDisplayedTaskWeekdays(snapshot, selectedTaskId)"
+        :disabled="disabled"
+        @update="days => emit('weekdaysUpdate', selectedTaskId, days)"
+      />
       <TaskOptions
         :key="selectedTaskId"
         :options="preview.options"
@@ -115,14 +108,6 @@ const settings = computed(() =>
         :resource="resource"
         :values="snapshot.taskOptions[selectedTaskId] ?? {}"
         :save="saveTaskOptions"
-      />
-      <MaaFWTaskWeekdaysField
-        v-if="task.entry !== 'MXU_PRETASK'"
-        :key="`weekdays-${selectedTaskId}`"
-        class="selected-task-weekdays"
-        :weekdays="maafwDisplayedTaskWeekdays(snapshot, selectedTaskId)"
-        :disabled="disabled"
-        @update="days => emit('weekdaysUpdate', selectedTaskId, days)"
       />
       <div v-if="task.description" class="selected-task-description">
         <div class="selected-task-description-label">{{ t('taskDescriptionLabel') }}</div>
@@ -136,6 +121,21 @@ const settings = computed(() =>
         <span class="missing-task-setting-value">{{ row.value }}</span>
       </div>
     </div>
+    <ConfirmActionButton
+      risk="low"
+      tone="danger"
+      type="text"
+      size="small"
+      class="delete-task-button"
+      :title="t('deleteThisTask2')"
+      :ok-text="t('ok')"
+      :cancel-text="t('cancel')"
+      :disabled="disabled"
+      :confirm="() => emit('delete', selectedTaskId)"
+    >
+      <template #icon><DeleteOutlined /></template>
+      {{ t('queueTaskDelete') }}
+    </ConfirmActionButton>
   </div>
   <div v-else class="task-option-empty">
     <NoData :description="t('pickTaskLeftConfigure')" />
@@ -257,13 +257,13 @@ const settings = computed(() =>
   border-radius: 8px;
 }
 
-/* 标题行右侧的小号删除：标题再长也不把它挤下去 */
+/* 删除放在内容底部：危险操作不常驻标题行，与旧版位置一致 */
 .delete-task-button {
-  flex: none;
+  margin-top: 16px;
 }
 
-/* 运行日接在选项编辑器后面，间距同编辑器里各项之间 */
+/* 运行日在选项编辑器之前，间距同编辑器里各项之间 */
 .selected-task-weekdays {
-  margin-top: 16px;
+  margin-bottom: 16px;
 }
 </style>
