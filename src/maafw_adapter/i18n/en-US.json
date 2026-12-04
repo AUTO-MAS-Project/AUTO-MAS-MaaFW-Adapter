@@ -252,5 +252,7 @@
   "plugins.maafw_adapter.panel.taskQueueConfiguration": "Task queue configuration",
   "plugins.maafw_adapter.panel.taskUngrouped": "Ungrouped",
   "plugins.maafw_adapter.panel.unknownType": "Unknown",
-  "plugins.maafw_adapter.panel.yes": "Yes"
+  "plugins.maafw_adapter.panel.yes": "Yes",
+  "plugins.maafw_adapter.scripts.type.MaaFW": "MaaFW (MAA-style projects)",
+  "plugins.maafw_adapter.scripts.create.typeDesc.MaaFW": "Runs any MaaFramework project that ships an interface.json"
 }
