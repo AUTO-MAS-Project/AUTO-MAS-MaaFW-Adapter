@@ -153,6 +153,7 @@
   "plugins.maafw_adapter.config.Update.MirrorChyanCDK.label": "Mirror 酱 CDK",
   "plugins.maafw_adapter.config.Update.ProxyAddress.label": "更新代理",
   "plugins.maafw_adapter.panel.accountLabel": "账号",
+  "plugins.maafw_adapter.panel.accountRecordHint": "账号 / 密码仅用于本地记录，不会自动传入脚本；需要传参请在下方任务选项中配置",
   "plugins.maafw_adapter.panel.addTaskAbove": "请从上方添加任务",
   "plugins.maafw_adapter.panel.applyPreset2": "应用预设",
   "plugins.maafw_adapter.panel.cancel": "取消",

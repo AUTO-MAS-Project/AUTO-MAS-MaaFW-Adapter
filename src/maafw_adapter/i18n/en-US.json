@@ -153,6 +153,7 @@
   "plugins.maafw_adapter.config.Update.MirrorChyanCDK.label": "MirrorChyan CDK",
   "plugins.maafw_adapter.config.Update.ProxyAddress.label": "Update proxy",
   "plugins.maafw_adapter.panel.accountLabel": "Account",
+  "plugins.maafw_adapter.panel.accountRecordHint": "Account / password are local notes only and are never passed to the script; use the task options below if a task needs them",
   "plugins.maafw_adapter.panel.addTaskAbove": "Add a task above",
   "plugins.maafw_adapter.panel.applyPreset2": "Apply the preset",
   "plugins.maafw_adapter.panel.cancel": "Cancel",
