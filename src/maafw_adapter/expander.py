@@ -52,16 +52,6 @@ class MaaFWExpander(UserExpander):
     #: 账号就不占游戏、不排队
     defer_game_session = True
 
-    _manager: Any = None
-
-    def on_stop_requested(self) -> None:
-        """L2 送出取消之前同步通知：转给管理器（收尾里的运行后更新、环境确认按停止处理）。"""
-
-        manager = self._manager
-        if manager is not None:
-            manager.stopped_manually = True
-            manager._on_finalize_cancel_requested()
-
     async def main_task(self) -> None:
         await self.script_info.set_state(status="运行")
         self._entered = True
@@ -79,7 +69,6 @@ class MaaFWExpander(UserExpander):
         if _DEFERRED_GAME_SESSION:
             # 拿到托管锁、确认有可运行账号之后由管理器调（同旧专项 lock_script_config 的约定）
             manager.after_config_lock = self.select_game_session
-        self._manager = manager
         # L2 收尾时复位（app/task/script_expander.py）
         self.script_info._manager_controls_users = True
         _ACTIVE_RUNS.add(self)
@@ -102,7 +91,6 @@ class MaaFWExpander(UserExpander):
                 self._skipped = "跳过"
         finally:
             _ACTIVE_RUNS.discard(self)
-            self._manager = None
             await manager.callbacks.close()
             if self.task_info.mode == TaskMode.AUTO_PROXY:
                 manager.finalize_completion_details(self.script_info)
