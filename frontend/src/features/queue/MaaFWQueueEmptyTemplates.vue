@@ -57,6 +57,8 @@
 </template>
 
 <script setup lang="ts">
+import { useOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
 import { queuePanelKey } from './queuePanel'
 import { inject } from 'vue'
 import type { MaaFWQueueTemplateView, PresetTemplate } from './maafwQueueSource'
@@ -77,7 +79,8 @@ const emit = defineEmits<{
   applyPresetTemplate: [presetName: string]
 }>()
 
-const { t, disabled } = inject(queuePanelKey)!
+const t = panelTranslator(inject(queuePanelKey)!)
+const { disabled } = useOperationFeedback()
 </script>
 
 <style scoped>

@@ -26,12 +26,11 @@
 事一律经服务调（``services.client``）。专项共用库 ``maafw_adapter_kit`` 与两块库不是插件。
 """
 
-from auto_mas_core import (
-    Config,
-    ScriptAdapterPlugin,
-    ScriptTypeDecl,
-    TaskMode,
-)
+from asyncio import to_thread
+from collections.abc import Mapping
+from typing import Any
+
+from auto_mas_core import Config, ScriptAdapterPlugin, ScriptTypeDecl, TaskMode
 from auto_mas_core.host.utils import get_logger
 from fastapi import APIRouter
 from maafw_adapter_kit.config_signals import bind_config_signals, require_config_signals
@@ -47,9 +46,11 @@ from maafw_adapter_kit.services import (
     owner_register_request,
     owner_unregister_request,
 )
+from pydantic import ValidationError
 
 from . import expander as _expander
 from . import lifecycle
+from .api import MaaFWProjectDetectIn, _detect_project
 from .api import router as legacy_router
 from .config import MaaFWConfig, MaaFWUserConfig
 from .expander import MaaFWExpander, prefetch_check
@@ -85,7 +86,10 @@ router.include_router(
 class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
     script_type_key = "MaaFW"
     requires = REQUIRES
-    provides_services = owner_provides(OWNER_NAME)
+    provides_services = {
+        **owner_provides(OWNER_NAME),
+        "maafw.project.v1.detect_path": "detect_path",
+    }
     owner_entry = OWNER
     api_router = router
     decl = ScriptTypeDecl(
@@ -103,6 +107,29 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
         first_account_mode="wizard",
         restore_pools=RESTORE_POOLS,
     )
+
+    async def detect_path(
+        self, request: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """按目录探测项目，探测结果字段与旧 HTTP 端点的 data 一致。"""
+        try:
+            payload = MaaFWProjectDetectIn.model_validate(
+                {} if request is None else request
+            )
+        except ValidationError as exc:
+            return {
+                "ok": False,
+                "code": "invalid_request",
+                "message": "项目探测请求需要非空字符串 path",
+                "detail": {
+                    "errors": [
+                        {"loc": list(error["loc"]), "type": error["type"]}
+                        for error in exc.errors(include_input=False, include_url=False)
+                    ]
+                },
+            }
+        data = await to_thread(_detect_project, payload.path)
+        return {"ok": True, **data.model_dump(mode="json")}
 
     async def pre_enable(self):
         refs = {

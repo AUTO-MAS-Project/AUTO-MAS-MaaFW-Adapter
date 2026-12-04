@@ -124,6 +124,7 @@
   "plugins.maafw_adapter.panel.WeeklyOnceTasks": "每周一次",
   "plugins.maafw_adapter.panel.MonthlyOnceTasks": "每月一次",
   "plugins.maafw_adapter.config.Info.label": "基本信息",
+  "plugins.maafw_adapter.config.Info.Tag.label": "账号标签",
   "plugins.maafw_adapter.config.Info.ProjectLabel.label": "项目标签",
   "plugins.maafw_adapter.config.Info.Controller.label": "控制方式",
   "plugins.maafw_adapter.config.Info.Resource.label": "游戏资源",
@@ -152,6 +153,7 @@
   "plugins.maafw_adapter.config.Update.MirrorChyanCDK.label": "Mirror 酱 CDK",
   "plugins.maafw_adapter.config.Update.ProxyAddress.label": "更新代理",
   "plugins.maafw_adapter.panel.accountLabel": "账号",
+  "plugins.maafw_adapter.panel.accountRecordHint": "账号 / 密码仅用于本地记录，不会自动传入脚本；需要传参请在下方任务选项中配置",
   "plugins.maafw_adapter.panel.addTaskAbove": "请从上方添加任务",
   "plugins.maafw_adapter.panel.applyPreset2": "应用预设",
   "plugins.maafw_adapter.panel.cancel": "取消",
@@ -251,5 +253,7 @@
   "plugins.maafw_adapter.panel.taskQueueConfiguration": "任务队列配置",
   "plugins.maafw_adapter.panel.taskUngrouped": "未分组",
   "plugins.maafw_adapter.panel.unknownType": "未知",
-  "plugins.maafw_adapter.panel.yes": "是"
+  "plugins.maafw_adapter.panel.yes": "是",
+  "plugins.maafw_adapter.scripts.type.MaaFW": "MFW脚本（适用于maa类）",
+  "plugins.maafw_adapter.scripts.create.typeDesc.MaaFW": "运行任何带 interface.json 的 MaaFramework 项目"
 }

@@ -109,6 +109,7 @@
 </template>
 
 <script setup lang="ts">
+import { panelTranslator } from '../../shared/translatePanel'
 import { queuePanelKey } from './queuePanel'
 import { inject, computed } from 'vue'
 import { ConfirmActionButton } from '@auto-mas/ui'
@@ -152,7 +153,7 @@ const emit = defineEmits<{
   delete: []
 }>()
 
-const { t } = inject(queuePanelKey)!
+const t = panelTranslator(inject(queuePanelKey)!)
 
 // 星期的简称，周一到周日
 const WEEKDAY_SHORT_KEYS = [

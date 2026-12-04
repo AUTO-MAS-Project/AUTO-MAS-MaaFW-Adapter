@@ -124,6 +124,7 @@
   "plugins.maafw_adapter.panel.WeeklyOnceTasks": "毎週 1 回",
   "plugins.maafw_adapter.panel.MonthlyOnceTasks": "毎月 1 回",
   "plugins.maafw_adapter.config.Info.label": "基本情報",
+  "plugins.maafw_adapter.config.Info.Tag.label": "アカウントタグ",
   "plugins.maafw_adapter.config.Info.ProjectLabel.label": "プロジェクトラベル",
   "plugins.maafw_adapter.config.Info.Controller.label": "コントローラー",
   "plugins.maafw_adapter.config.Info.Resource.label": "リソース",
@@ -152,6 +153,7 @@
   "plugins.maafw_adapter.config.Update.MirrorChyanCDK.label": "MirrorChyan CDK",
   "plugins.maafw_adapter.config.Update.ProxyAddress.label": "更新用プロキシ",
   "plugins.maafw_adapter.panel.accountLabel": "アカウント",
+  "plugins.maafw_adapter.panel.accountRecordHint": "アカウント / パスワードはローカルのメモ用で、スクリプトには自動で渡されません。渡す必要がある場合は下のタスクオプションで設定してください",
   "plugins.maafw_adapter.panel.addTaskAbove": "上からタスクを追加してください",
   "plugins.maafw_adapter.panel.applyPreset2": "プリセットを適用",
   "plugins.maafw_adapter.panel.cancel": "キャンセル",
@@ -251,5 +253,7 @@
   "plugins.maafw_adapter.panel.taskQueueConfiguration": "タスクキューの設定",
   "plugins.maafw_adapter.panel.taskUngrouped": "未分類",
   "plugins.maafw_adapter.panel.unknownType": "不明",
-  "plugins.maafw_adapter.panel.yes": "はい"
+  "plugins.maafw_adapter.panel.yes": "はい",
+  "plugins.maafw_adapter.scripts.type.MaaFW": "MFW",
+  "plugins.maafw_adapter.scripts.create.typeDesc.MaaFW": "interface.json を持つ MaaFramework プロジェクトをそのまま実行"
 }

@@ -1,4 +1,4 @@
-import type { Panel } from '../../shared/bridge'
+import { type PanelTranslator } from '../../shared/translatePanel'
 import { MAAFW_DUPLICATE_TASK_SEPARATOR } from './maafwTaskInstance'
 import type { MaaFWOptionInfo, MaaFWTaskOptionValue } from '../../shared/types'
 
@@ -19,7 +19,7 @@ const displayName = (item: { name: string; label?: string | null }) => item.labe
 const describeValue = (
   value: MaaFWTaskOptionValue,
   option: MaaFWOptionInfo | undefined,
-  t: Panel['t']
+  t: PanelTranslator
 ): string => {
   const caseLabel = (caseName: string) => {
     const matched = option?.cases.find(item => item.name === caseName)
@@ -52,7 +52,7 @@ const describeValue = (
 export const describeMaaFWMissingTaskSettings = (
   values: Record<string, MaaFWTaskOptionValue> | undefined,
   options: readonly MaaFWOptionInfo[],
-  t: Panel['t']
+  t: PanelTranslator
 ): MaaFWMissingTaskSettingRow[] => {
   if (!values) return []
   const optionByName = new Map(options.map(option => [option.name, option] as const))

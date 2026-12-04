@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { usePanel, type PluginPanelContext } from '@auto-mas/host'
 import { DeclarativeGroup, GameBindingBlock } from '@auto-mas/blocks'
 import ScriptPanel from '../features/script/ScriptPanel.vue'
-import type { HostPluginPanelContext } from '../shared/bridge'
 
-defineProps<{ panel: HostPluginPanelContext }>()
+const props = defineProps<{ panel: PluginPanelContext }>()
+const panel = usePanel(props.panel)
 </script>
 
 <template>

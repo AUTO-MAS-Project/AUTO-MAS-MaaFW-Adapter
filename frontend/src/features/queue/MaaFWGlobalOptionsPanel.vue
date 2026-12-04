@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { panelTranslator } from '../../shared/translatePanel'
 import { inject } from 'vue'
 import type { MaaFWInterfacePreviewData, MaaFWTaskOptionValue } from '../../shared/types'
 import TaskOptions from './TaskOptions.vue'
@@ -12,7 +13,7 @@ defineProps<{
   resource: string
   save: (values: Values) => Promise<void>
 }>()
-const { t } = inject(queuePanelKey)!
+const t = panelTranslator(inject(queuePanelKey)!)
 </script>
 
 <template>

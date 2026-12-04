@@ -124,6 +124,7 @@
   "plugins.maafw_adapter.panel.WeeklyOnceTasks": "Once a week",
   "plugins.maafw_adapter.panel.MonthlyOnceTasks": "Once a month",
   "plugins.maafw_adapter.config.Info.label": "Basic information",
+  "plugins.maafw_adapter.config.Info.Tag.label": "Account tags",
   "plugins.maafw_adapter.config.Info.ProjectLabel.label": "Project label",
   "plugins.maafw_adapter.config.Info.Controller.label": "Controller",
   "plugins.maafw_adapter.config.Info.Resource.label": "Resource",
@@ -152,6 +153,7 @@
   "plugins.maafw_adapter.config.Update.MirrorChyanCDK.label": "MirrorChyan CDK",
   "plugins.maafw_adapter.config.Update.ProxyAddress.label": "Update proxy",
   "plugins.maafw_adapter.panel.accountLabel": "Account",
+  "plugins.maafw_adapter.panel.accountRecordHint": "Account / password are local notes only and are never passed to the script; use the task options below if a task needs them",
   "plugins.maafw_adapter.panel.addTaskAbove": "Add a task above",
   "plugins.maafw_adapter.panel.applyPreset2": "Apply the preset",
   "plugins.maafw_adapter.panel.cancel": "Cancel",
@@ -251,5 +253,7 @@
   "plugins.maafw_adapter.panel.taskQueueConfiguration": "Task queue configuration",
   "plugins.maafw_adapter.panel.taskUngrouped": "Ungrouped",
   "plugins.maafw_adapter.panel.unknownType": "Unknown",
-  "plugins.maafw_adapter.panel.yes": "Yes"
+  "plugins.maafw_adapter.panel.yes": "Yes",
+  "plugins.maafw_adapter.scripts.type.MaaFW": "MaaFW (MAA-style projects)",
+  "plugins.maafw_adapter.scripts.create.typeDesc.MaaFW": "Runs any MaaFramework project that ships an interface.json"
 }

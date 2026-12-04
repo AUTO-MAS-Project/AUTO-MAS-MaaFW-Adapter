@@ -33,6 +33,7 @@
 </template>
 
 <script setup lang="ts">
+import { panelTranslator } from '../../shared/translatePanel'
 import { queuePanelKey } from './queuePanel'
 import { inject, computed, ref } from 'vue'
 import {
@@ -56,7 +57,7 @@ const emit = defineEmits<{
   update: [weekdays: number[]]
 }>()
 
-const { t } = inject(queuePanelKey)!
+const t = panelTranslator(inject(queuePanelKey)!)
 
 const weekdayOptions = computed(() =>
   MAAFW_WEEKDAYS.map(value => ({ value, label: t('day' + value) }))

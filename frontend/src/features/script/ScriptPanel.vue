@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import type { PluginPanelContext } from '@auto-mas/host'
+import { provideOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
+import { requestEditor } from '../../shared/requestEditor'
+import { requireSaved } from '../../shared/requireSaved'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import {
   FolderOpenOutlined,
@@ -8,7 +13,6 @@ import {
   ToolOutlined,
 } from '@ant-design/icons-vue'
 import { SectionCard } from '@auto-mas/ui'
-import { usePanel, type HostPluginPanelContext } from '../../shared/bridge'
 import ConfigField from './ConfigField.vue'
 import ScriptRun from './ScriptRun.vue'
 import ScriptHotkeys from './ScriptHotkeys.vue'
@@ -27,9 +31,14 @@ type Context = {
   preview: MaaFWInterfacePreviewData | null
 }
 
-const props = defineProps<{ panel: HostPluginPanelContext }>()
-const panel = usePanel(props.panel)
-const { t, error, disabled, working, config } = panel
+const props = defineProps<{ panel: PluginPanelContext }>()
+const { panel } = props
+const t = panelTranslator(panel)
+const { error, disabled, working, run } = provideOperationFeedback(
+  () => panel.locked.value || panel.busy.value,
+  message => panel.notify('error', message)
+)
+const { values: config } = panel
 
 const context = shallowRef<Context>()
 const loadingContext = ref(true)
@@ -79,23 +88,23 @@ const interfaceStatsText = computed(() => {
 })
 
 async function reload() {
-  context.value = await panel.request<Context>('GET')
+  context.value = await requestEditor<Context>(panel, 'GET')
 }
 
 onMounted(async () => {
   loadingContext.value = true
   try {
-    await panel.run(reload)
+    await run(reload)
   } finally {
     loadingContext.value = false
   }
 })
 
 function importProject() {
-  return panel.run(async () => {
-    const path = await panel.pickPath('folder', context.value?.path ?? undefined)
+  return run(async () => {
+    const { path } = await panel.pickPath({ mode: 'folder', defaultPath: context.value?.path ?? undefined })
     if (!path) return
-    const result = await panel.request<{ changed: boolean }>('POST', '/project', { path })
+    const result = await requestEditor<{ changed: boolean }>(panel, 'POST', '/project', { path })
     shell.value = undefined
     picked.value = []
     shellResult.value = []
@@ -112,29 +121,29 @@ function importProject() {
         current === '新 MFW 脚本'
       )
         changes.push({ group: 'Info', field: 'Name', value: name })
-      await panel.save(changes)
+      requireSaved(await panel.saveConfig(changes, 'commit'))
     }
-    panel.announce(result.changed ? 'imported' : 'unchangedSource')
+    panel.notify('success', t(result.changed ? 'imported' : 'unchangedSource'))
   })
 }
 
 function action(suffix: string, body?: object) {
-  return panel.run(async () => {
-    const result = await panel.request<{ outcome?: string; message?: string; changed?: boolean }>(
-      'POST',
+  return run(async () => {
+    const result = await requestEditor<{ outcome?: string; message?: string; changed?: boolean }>(panel, 'POST',
       suffix,
       body
     )
     await reload()
-    panel.announce(
-      result.message || result.outcome || (result.changed ? 'synced' : 'unchangedSource')
+    panel.notify(
+      'success',
+      t(result.message || result.outcome || (result.changed ? 'synced' : 'unchangedSource'))
     )
   })
 }
 
 function changeController(value: unknown) {
   const name = typeof value === 'string' ? value : ''
-  return panel.run(async () => {
+  return run(async () => {
     const changes = [{ group: 'Info', field: 'Controller', value: name }]
     const currentResource = config.value.Info?.Resource
     if (
@@ -142,34 +151,33 @@ function changeController(value: unknown) {
       !resourcesFor(selectController(name)?.name ?? '').some(item => item.name === currentResource)
     )
       changes.push({ group: 'Info', field: 'Resource', value: '' })
-    await panel.save(changes)
+    requireSaved(await panel.saveConfig(changes, 'commit'))
     packageCandidates.value = []
   })
 }
 
 function changeResource(value: unknown) {
   const name = typeof value === 'string' ? value : ''
-  return panel.run(() => panel.saveField('Info', 'Resource', name))
+  return run(async () => requireSaved(await panel.saveConfig([{ group: 'Info', field: 'Resource', value: name }], 'commit')))
 }
 
 function detectPackage() {
-  return panel.run(async () => {
+  return run(async () => {
     const configured = config.value.Info?.Resource
     const resource = resources.value.find(item => item.name === configured) ?? resources.value[0]
-    const result = await panel.request<{ package: string | null; candidates: string[] }>(
-      'POST',
+    const result = await requestEditor<{ package: string | null; candidates: string[] }>(panel, 'POST',
       '/game-package',
       { resource: resource?.name ?? '' }
     )
     packageCandidates.value = result.candidates
-    if (result.package) await panel.saveField('Game', 'PackageName', result.package)
-    else if (!result.candidates.length) panel.announce('packageMissing', 'info')
+    if (result.package) requireSaved(await panel.saveConfig([{ group: 'Game', field: 'PackageName', value: result.package }], 'commit'))
+    else if (!result.candidates.length) panel.notify('info', t('packageMissing'))
   })
 }
 
 function scanShell() {
-  return panel.run(async () => {
-    const result = await panel.request<{ data: MaaFWShellInstanceItem[] }>('POST', '/shell')
+  return run(async () => {
+    const result = await requestEditor<{ data: MaaFWShellInstanceItem[] }>(panel, 'POST', '/shell')
     shell.value = result.data
     picked.value = result.data.filter(item => item.active).map(item => item.id)
     shellResult.value = []
@@ -177,21 +185,20 @@ function scanShell() {
 }
 
 function importShell() {
-  return panel.run(async () => {
-    const { data } = await panel.request<{ data: MaaFWShellInstanceImportItem[] }>(
-      'POST',
+  return run(async () => {
+    const { data } = await requestEditor<{ data: MaaFWShellInstanceImportItem[] }>(panel, 'POST',
       '/shell/import',
       { instances: picked.value }
     )
     shellResult.value = data
     if (importKeys.value) {
-      let keys = parseHotkeyMap(String(panel.value('Game', 'Hotkeys') ?? ''))
+      let keys = parseHotkeyMap(String(panel.values.value.Game?.Hotkeys ?? ''))
       const options = allHotkeyOptions(preview.value)
       for (const item of shell.value ?? []) {
         if (data.some(result => result.instanceId === item.id && result.success) && item.hotkeys)
           keys = mergeImportedHotkeys(keys, options, item.hotkeys)
       }
-      await panel.saveField('Game', 'Hotkeys', JSON.stringify(keys))
+      requireSaved(await panel.saveConfig([{ group: 'Game', field: 'Hotkeys', value: JSON.stringify(keys) }], 'commit'))
     }
     picked.value = []
   })
@@ -245,7 +252,7 @@ function importShell() {
           <span class="maafw-project-stats">{{ interfaceStatsText }}</span>
         </div>
         <a-space wrap>
-          <a-button size="small" :disabled="disabled" :loading="working" @click="panel.run(reload)">
+          <a-button size="small" :disabled="disabled" :loading="working" @click="run(reload)">
             <template #icon><ReloadOutlined /></template>
             {{ t('refreshPreview') }}
           </a-button>
@@ -281,7 +288,7 @@ function importShell() {
           :disabled="disabled"
           @change="
             (checked: boolean | string | number) =>
-              panel.run(() => panel.saveField('Embedded', 'FollowSource', Boolean(checked)))
+              run(async () => requireSaved(await panel.saveConfig([{ group: 'Embedded', field: 'FollowSource', value: Boolean(checked) }], 'commit')))
           "
         />
         <span class="maafw-form-label">{{ t('FollowSource') }}</span>
@@ -358,13 +365,13 @@ function importShell() {
                   @change="
                     (e: Event) => {
                       const val = (e.target as HTMLInputElement).value
-                      if (!val) void panel.run(() => panel.saveField('Game', 'PackageName', ''))
+                      if (!val) void run(async () => requireSaved(await panel.saveConfig([{ group: 'Game', field: 'PackageName', value: '' }], 'commit')))
                     }
                   "
                   @blur="
                     (e: FocusEvent) =>
-                      panel.run(() =>
-                        panel.saveField('Game', 'PackageName', (e.target as HTMLInputElement).value)
+                      run(async () =>
+                        requireSaved(await panel.saveConfig([{ group: 'Game', field: 'PackageName', value: (e.target as HTMLInputElement).value }], 'commit'))
                       )
                   "
                 />
@@ -387,7 +394,7 @@ function importShell() {
                 style="width: 100%; margin-top: 8px"
                 @change="
                   (val: unknown) =>
-                    panel.run(() => panel.saveField('Game', 'PackageName', String(val ?? '')))
+                    run(async () => requireSaved(await panel.saveConfig([{ group: 'Game', field: 'PackageName', value: String(val ?? '') }], 'commit')))
                 "
               >
                 <a-select-option v-for="name in packageCandidates" :key="name" :value="name">

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useOperationFeedback } from '../../shared/operationFeedback'
+import { panelTranslator } from '../../shared/translatePanel'
 import { computed } from 'vue'
 import { ConfirmActionButton, NoData } from '@auto-mas/ui'
 import { DeleteOutlined } from '@ant-design/icons-vue'
@@ -34,7 +36,8 @@ const emit = defineEmits<{
 }>()
 
 const { panel, assetUrl } = useMaaFWAssets()
-const { t, disabled } = panel
+const t = panelTranslator(panel)
+const { disabled } = useOperationFeedback()
 const selectedTaskId = computed(() => props.entry?.id ?? '')
 const saveTaskOptions = computed(() => {
   const id = selectedTaskId.value

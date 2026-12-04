@@ -30,3 +30,39 @@
 ## 开发与测试
 
 本地联调时把本仓库以目录联接放到联调宿主的 `plugins/maafw_adapter`。准备好配套宿主、SDK 和插件依赖后，运行 `python -m pytest tests` 验证配置集合信号、整页面板和 wheel 内容。
+
+### MaaFW 家族队列组件基准（P2-MAAFW-01）
+
+以下 13 件组件以 MaaFW-Adapter 提交 `fd2c4bc9ebd2dd6c3b6a6d2f532cb0223cd4f060` 中的实现为准。文件都在 `frontend/src/features/queue/`。[固定版本的组件源码](https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW-Adapter/tree/fd2c4bc9ebd2dd6c3b6a6d2f532cb0223cd4f060/frontend/src/features/queue) · [宿主架构 §16.3](https://github.com/AUTO-MAS-Project/AUTO-MAS/blob/b4f21ec31ad08c65e2b1e240fdceb9fd5ad1cd81/docs/plugin/frontend-architecture.md#L781)
+
+队列页通过 `queuePanelKey` 注入宿主的 `PluginPanelContext`。子组件用 `panelTranslator` 读插件词表，通过 `useMaaFWAssets` 解析项目资源。应用模板和修改队列由页面处理，子组件交回事件或调用页面传入的 `save`。
+
+#### 近档直接搬用
+
+| 组件 | 接入时核对 |
+| --- | --- |
+| `MaaFWQueueChips` | 接收只读 `chips`，每项含 `id`、`label` 和可选 `invalid`。失效项继续显示。 |
+| `MaaFWQueueGlobalOptionsRow` | 接收 `selected`，发出 `select`。沿用 `queuePanelKey` 和共用的 `maafwQueueRow.css`。 |
+| `MaaFWOptionCaseLabel` | 接收 `caseItem: MaaFWOptionCaseInfo`，用 `useMaaFWAssets` 解析图标并处理加载失败。 |
+| `MaaFWGlobalOptionsPanel` | 把 `preview.globalOption`、选项值、控制器、资源和异步 `save` 传给 `TaskOptions`。禁用状态由 `TaskOptions` 读取所在页的操作反馈。 |
+| `MaaFWQueueCard` | 区分 `preset` 和 `template`，组合说明和任务标签。调用方通过 `actions` 插槽提供按钮及禁用条件。 |
+
+#### 中档适配调用签名
+
+| 组件 | MaaFW 基准接口与接入点 |
+| --- | --- |
+| `MaaFWTaskWeekdaysField` | 接收 `weekdays: number[]` 和可选 `disabled`，发出 `update(weekdays)`。将 M9A 传入的 `panel` 与 MSS 传入的 `t` 改接队列上下文。周一为 1，空数组交给父组件设为跳过。 |
+| `MaaFWQueueEmptyTemplates` | 接收 `queueTemplates: MaaFWQueueTemplateView[]` 和 `presetTemplates: PresetTemplate[]`，按名称发出 `applyQueueTemplate` 或 `applyPresetTemplate`。将各仓的模板视图适配给组件。词表和资源由队列上下文提供，禁用状态由 `useOperationFeedback` 提供。 |
+| `MaaFWOptionNotes` | 接收 `option: MaaFWOptionInfo` 与 `value: MaaFWTaskOptionValue \| undefined`，只读显示选中项、选项说明和多选数量约束。将两仓传入的 `panel` 接入队列上下文，说明图片通过同一上下文解析。 |
+| `MaaFWQueueTaskRow` | 用 `entry: MaaFWQueueEntry` 提供名称、序号及缺失状态，取代调用方拆传的字段。保留选择、跳过、禁用、移动能力、选项异常、`weekdays: number[] \| null` 和可选 `iconUrl`。事件为 `select`、`openMenu`、`toggleChecked`、`move(-1 \| 1)`、`delete`，由父组件关联任务 ID。 |
+
+#### 远档按件对照
+
+| 后续编号 | 组件 | 对照基准 |
+| --- | --- | --- |
+| P2-MAAFW-04 | `MaaFWDescriptionView` | 说明的 Markdown、项目图片、预览和链接交互。 |
+| P2-MAAFW-05 | `MaaFWQueueContextBar` | 控制器、资源、隐藏任务提示及同名项计数。 |
+| P2-MAAFW-06 | `MaaFWQueueTemplateModal` | 我的模板和项目预设、应用和模板管理事件、调用页的队列替换。 |
+| P2-MAAFW-07 | `MaaFWTaskConfigPanel` | 当前任务、已缺失任务、运行日和选项保存。 |
+
+远档逐件对照三仓和 v5.9.0 的可见行为。按对应任务确认搬家带来的偏差，以及各专项原有的行为差异。
