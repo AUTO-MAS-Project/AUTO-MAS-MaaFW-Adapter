@@ -39,8 +39,8 @@ const previewImage = ref('')
 
 const renderedHtml = computed(() => {
   const content = props.content?.trim()
-  // shortcut: 超过 16384 个字符的说明以纯文本显示，升级 Markdown 解析器后可放宽。
-  if (!content || content.length > 16_384) return ''
+  // 限制来自项目的 Markdown 同步解析规模，超过上限时仍显示完整原文。
+  if (!content || content.length > 32_768) return ''
   return sanitizeHtml(markdown.render(content))
 })
 
@@ -140,7 +140,7 @@ const sanitizeHtml = (html: string) => {
 
 const normalizeLinkUrl = (rawUrl: string) => {
   const value = rawUrl.trim()
-  if (/^https?:\/\//i.test(value)) return value
+  if (/^(https?:\/\/|mailto:)/i.test(value)) return value
   return ''
 }
 
