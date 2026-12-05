@@ -93,7 +93,6 @@ from maafw_adapter_kit.services import (
     PROJECT_UPDATE_PREFETCH,
     PROJECT_UPDATE_PREFETCH_DISCARD,
     PROJECT_UPDATE_UPDATE,
-    Operation,
     ProjectOpener,
     ProjectOpenResult,
     Reply,
@@ -215,10 +214,6 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         self.project_update_logs: list[str] = []
         self._auto_update_mode: AutoUpdateMode = "Off"
         # 项目服务（打开 / 更新 / 环境确认 / 收尾 / 预下载）：过程输出经 _on_project_event 回来。
-        # 收尾期间用户点了停止（_on_finalize_cancel_requested）：在途的更新 / 环境确认经 _stop 停下，
-        # 之后才开始的带 stop_requested 开始（原来项目会话的 stop()）。
-        self._project_stop_requested = False
-        self._project_ops: set[Operation] = set()
         # 队列预下载留下的候选（项目更新服务的 prefetch_token），运行前更新时交回核对后用。
         self._prefetch_token: str | None = None
         # 打开项目成功时的租约（``view_path`` / ``interface_path`` / ``version``），运行前自检用。
@@ -597,40 +592,13 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             data=WSTaskNoticeData(level=level, message=message),
         )
 
-    def _on_finalize_cancel_requested(self) -> None:
-        """收尾期间用户点了停止：让运行后更新 / 环境确认按停止处理（原来项目会话的 stop()）。
-
-        同步执行、不等：在途的更新 / 环境确认经共用库 ``Operation.stop()`` 发 ``_stop``；之后才开始
-        的带 ``stop_requested`` 开始（:meth:`_project_operation`）。
-        """
-
-        self._project_stop_requested = True
-        for operation in list(self._project_ops):
-            operation.stop()
-        if self.inner_task is not None and not self._inner_finalized:
-            self.inner_task.stopped_manually = True
-            self.inner_task._on_finalize_cancel_requested()
-
-    def _stop_seen(self) -> bool:
-        """用户已经要求停止（停在主任务里，或收尾进行中又点了停止）。"""
-
-        return self.stopped_manually or self._project_stop_requested
-
     async def _project_operation(
         self, family: str, request: Mapping[str, Any]
     ) -> Reply:
-        """跑一个能被「收尾期间停止」停下的项目长操作（运行前 / 后更新、环境确认）。"""
-
-        operation = service_client("项目更新").operation(
-            family, on_event=self._on_project_event
+        """项目操作自行响应取消，等服务确认停止并关闭作业后再传播取消。"""
+        return await service_client("项目更新").run(
+            family, request, on_event=self._on_project_event
         )
-        if self._project_stop_requested:
-            operation.stop()
-        self._project_ops.add(operation)
-        try:
-            return await operation.run(request)
-        finally:
-            self._project_ops.discard(operation)
 
     def _record(self) -> dict[str, Any]:
         """本托管此刻的托管记录（共用库 ``record_payload``，每次现读配置）。"""
@@ -650,7 +618,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         """
 
         assert self.script_config is not None
-        sync_group = self._users_completed and not self._stop_seen()
+        sync_group = self._users_completed and not self.stopped_manually
         # 收尾项目（项目服务 finish_*）：组同步、写穿巡检、清本轮开始前轮转出来的原生日志备份
         reply = await service_client("收尾项目").run(
             PROJECT_FINISH,
@@ -668,7 +636,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             raise RuntimeError(reply.message)
         if sync_group:
             # 切了版本要确认一次运行环境（isolated_venv 可能整个重建，分钟级），放到代理
-            # 结果推送之后由 final_task 做，别让它耽误报告。没做成的，标记里
+            # 结果推送后回到可取消的主流程确认。没做成的，标记里
             # envConfirmedFor 仍欠着，下次运行前检查会补。
             self._post_run_env_confirm = bool(reply.get("env_confirm_needed"))
 
@@ -846,6 +814,14 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
                 if session is not None:
                     await session.release_account()
         self._users_completed = True
+        # 基类完成同一份保存、清理和汇报后，在可取消的主流程确认运行环境。
+        await self._run_final_task()
+        if (
+            self.execution.error is None
+            and self._post_run_env_confirm
+            and not self.stopped_manually
+        ):
+            await self._ensure_project_environment("AfterRun")
 
     async def _select_account_game(self, index: int, user_id: uuid.UUID) -> bool:
         """按账号选定游戏会话；选定失败时只把这个账号记异常并说明原因，返回 False。
@@ -1070,14 +1046,6 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
                 maintenance_users=maintenance_users,
                 waiting_users=waiting_users,
             )
-
-        # 收尾组同步可能切到兄弟脚本已经更新的版本，报告发出后补充确认环境。
-        # 不在收尾启动新一轮下载；更新统一在下一次账号任务开始前执行。
-        if not self._users_completed or self._stop_seen():
-            return
-        if self._post_run_env_confirm:
-            # 收尾组同步切了版本（兄弟脚本在本轮期间更新了）：报告已经发出，再确认环境。
-            await self._ensure_project_environment("AfterRun")
 
     async def _push_proxy_report(
         self,

@@ -36,9 +36,9 @@ import warnings
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path as NativePath
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, Literal, Self
 
-from auto_mas_core import ScriptEntry, UserEntry
+from auto_mas_core import ScriptEntry, UserEntry, config_manager
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -160,7 +160,7 @@ class MaaFWUserConfig(UserEntry):
         # 新队列的 keepUnchecked 标记随 JSON 原样保存；无标记的旧 false 实例仍隐藏。
         TaskSnapshot: JsonDictString = Field(
             default_factory=lambda: "{ }",
-            description="当前账号的任务快照，结构为 taskOrder/taskChecked/taskOptions/globalOptions， 可选 taskLabels（用户给某一份实例起的显示名，只影响界面显示）， 可选 taskSchedules（``{实例 id: {weekdays: [1..7]}}``，ISO 星期 1=周一，升序去重；只在本机今天的星期在其中时运行这一份，开跑建计划时判一次；七天全选即不限制、不写这一项，空表或非法值按不限制处理）； 除 globalOptions 外各键都是任务实例 id，同一个任务可以重复入队（见 MaaFWTaskSnapshot）； globalOptions 是全局选项的值，每个账号一份、所有任务共用。 默认的空快照在创建账号、读取账号与运行前按项目默认（预设或默认勾选）补成实打实的队列， 见 app/task/MaaFW/tools/embedded/default_snapshot.py",
+            description="当前账号的任务快照，结构为 taskOrder/taskChecked/taskOptions/globalOptions， 可选 taskLabels（用户给某一份实例起的显示名，只影响界面显示）， 可选 taskSchedules（``{实例 id: {weekdays: [1..7]}}``，ISO 星期 1=周一，升序去重；只在本机今天的星期在其中时运行这一份，开跑建计划时判一次；七天全选即不限制、不写这一项，空表或非法值按不限制处理）； 除 globalOptions 外各键都是任务实例 id，同一个任务可以重复入队（见 MaaFWTaskSnapshot）； globalOptions 是全局选项的值，每个账号一份、所有任务共用。 空快照在账号新增、旧配置加载、项目就绪或运行前按项目预设或默认勾选的任务补齐。",
         )
 
     Task: TaskFields = Field(default_factory=TaskFields)
@@ -205,6 +205,49 @@ class MaaFWUserConfig(UserEntry):
     def plugin_enabled(self):
         """向宿主提供已有账号启用状态。"""
         return self.Info.Status
+
+    async def update(self, other: Self, *, check_visibility: bool = True) -> None:
+        """整理并加密明确提交的任务快照，再原子写回账号配置。"""
+        if not check_visibility or "TaskSnapshot" not in other.Task.model_fields_set:
+            async with config_manager.transaction():
+                await super().update(other, check_visibility=check_visibility)
+            return
+
+        from maafw_adapter_kit.config_signals import account_patch
+        from maafw_adapter_kit.user_update import (
+            prepare_user_update as prepare_snapshot,
+        )
+
+        users = self.parent
+        script = users.parent if users is not None else None
+        if not isinstance(script, MaaFWConfig):
+            raise ValueError("找不到账号所属托管")
+        data = account_patch(other)
+        old_snapshot = self.Task.TaskSnapshot
+        source = (
+            script.Info.Path,
+            script.Embedded.ImportedAt,
+            script.Info.Controller,
+            script.Info.Resource,
+        )
+        await prepare_snapshot(script, self, data=data)
+        async with config_manager.transaction():
+            if (
+                self.deleted
+                or script.deleted
+                or self.Task.TaskSnapshot != old_snapshot
+                or source
+                != (
+                    script.Info.Path,
+                    script.Embedded.ImportedAt,
+                    script.Info.Controller,
+                    script.Info.Resource,
+                )
+            ):
+                raise ValueError("项目或账号任务已变化，请刷新后重试")
+            await super().update(
+                type(self).model_validate(data), check_visibility=check_visibility
+            )
 
 
 class MaaFWConfig(ScriptEntry):

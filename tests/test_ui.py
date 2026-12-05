@@ -30,10 +30,11 @@ PACKAGE = Path(maafw_adapter.__file__).resolve().parent
 LOCALES = ("zh-CN", "en-US", "ja-JP")
 
 
-async def mount_frontend(monkeypatch):
-    scripts = ConfigCollection.build([MaaFWConfig])
+async def mount_frontend(monkeypatch, *, script_payload=None):
+    scripts = ConfigCollection.build([MaaFWConfig], payload=script_payload)
     registry = PluginRegistryCollection.build()
-    await scripts.activate()
+    if script_payload is None:
+        await scripts.activate()
     await registry.activate()
     record_id = registry.add(
         PluginRecord,
