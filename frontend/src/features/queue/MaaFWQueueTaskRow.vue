@@ -74,17 +74,14 @@
       </a-tooltip>
     </div>
     <span class="task-row-actions" @click.stop>
-      <a-tooltip :title="lampLabel">
-        <button
-          type="button"
-          class="task-lamp-button"
-          :class="{ 'task-lamp-skipped': skipped }"
+      <a-tooltip :title="runStatusHint">
+        <a-checkbox
+          class="task-enabled-checkbox"
+          :checked="!skipped"
           :disabled="disabled"
-          :aria-label="lampLabel"
-          @click.stop="emit('toggleChecked')"
-        >
-          <span class="task-lamp" aria-hidden="true" />
-        </button>
+          :aria-label="t('queueTaskEnabled', { name: title.name })"
+          @change="emit('toggleChecked')"
+        />
       </a-tooltip>
       <span class="task-move-stack">
         <button
@@ -132,14 +129,14 @@ import type { MaaFWQueueEntry } from './maafwTaskSnapshot'
 const props = defineProps<{
   entry: MaaFWQueueEntry
   selected: boolean
-  /** 红灯（跳过） */
+  /** 未勾选时跳过任务。 */
   skipped: boolean
   disabled: boolean
   canMoveUp: boolean
   canMoveDown: boolean
   /** 多选项勾选数不满足约束 */
   optionIssue: boolean
-  /** 只在这几天跑（ISO 星期，1=周一）；每天跑、红灯或不受运行日影响时为 null */
+  /** 只在这几天跑（ISO 星期，1=周一）；每天跑、跳过或不受运行日影响时为 null */
   weekdays: number[] | null
   iconUrl?: string
 }>()
@@ -172,7 +169,7 @@ const weekdayNames = computed(() =>
   (props.weekdays ?? []).map(day => t(WEEKDAY_SHORT_KEYS[day - 1]))
 )
 
-const lampLabel = computed(() => {
+const runStatusHint = computed(() => {
   if (props.skipped) return t('queueTaskSkipped')
   return t(props.weekdays ? 'queueTaskRunsOnWeekdays' : 'queueTaskRuns')
 })
@@ -244,41 +241,12 @@ const lampLabel = computed(() => {
   gap: 8px;
 }
 
-.task-lamp-button {
-  --task-lamp-color: var(--ant-color-success);
+.task-enabled-checkbox {
   width: 24px;
   height: 32px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  display: grid;
+  margin: 0;
+  display: inline-grid;
   place-items: center;
-  cursor: pointer;
-}
-
-.task-lamp {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 35% 35%,
-    color-mix(in srgb, var(--task-lamp-color) 55%, white),
-    var(--task-lamp-color) 70%
-  );
-  box-shadow:
-    inset 0 0 0 1px var(--ant-color-border),
-    0 0 4px color-mix(in srgb, var(--task-lamp-color) 60%, transparent);
-}
-
-.task-lamp-skipped {
-  --task-lamp-color: var(--ant-color-error);
-}
-
-.task-lamp-skipped .task-lamp {
-  box-shadow:
-    inset 0 0 0 1px var(--ant-color-border),
-    0 0 8px var(--task-lamp-color);
 }
 
 .task-move-stack {
@@ -303,18 +271,9 @@ const lampLabel = computed(() => {
   cursor: pointer;
 }
 
-.task-lamp-button:hover:not(:disabled),
 .task-move-stack button:hover:not(:disabled) {
   background: var(--ant-color-fill-tertiary);
-}
-
-.task-move-stack button:hover:not(:disabled) {
   color: var(--ant-color-text);
-}
-
-.task-lamp-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .task-move-stack button:disabled {
@@ -322,7 +281,6 @@ const lampLabel = computed(() => {
   cursor: not-allowed;
 }
 
-.task-lamp-button:focus-visible,
 .task-move-stack button:focus-visible {
   outline: 2px solid var(--ant-color-primary);
   outline-offset: -2px;
