@@ -394,15 +394,15 @@ onMounted(async () => {
   loadingContext.value = false
 })
 
-async function save(next: MaaFWTaskSnapshot, preset?: string) {
+async function save(next: MaaFWTaskSnapshot, preset = '') {
   const changes = [
     {
       group: 'Task',
       field: 'TaskSnapshot',
       value: JSON.stringify({ ...next, keepUnchecked: true }),
     },
+    { group: 'Task', field: 'SelectedPreset', value: preset },
   ]
-  if (preset !== undefined) changes.push({ group: 'Task', field: 'SelectedPreset', value: preset })
   requireSaved(await panel.saveConfig(changes, 'commit'))
   importedSnapshot.value = undefined
 }
@@ -542,15 +542,21 @@ const presetTemplates = computed(() => {
   return result
 })
 
+const hasGlobalOptions = () => Object.keys(snapshot.value.globalOptions ?? {}).length > 0
+// 队列为空且没填过全局选项时没有可丢的东西，不必拦一道确认
 const confirmQueueReplacement = async () =>
   !snapshot.value.taskOrder.length ||
+  (await panel.confirm({ message: t('confirmReplace') })).confirmed
+// 预设会带上自己的全局选项，空队列也可能覆盖用户已填的值，所以还要看 globalOptions
+const confirmPresetReplacement = async () =>
+  (!snapshot.value.taskOrder.length && !hasGlobalOptions()) ||
   (await panel.confirm({ message: t('confirmReplace') })).confirmed
 
 function applyPreset(name: string) {
   return run(async () => {
     const template = presetTemplates.value.find(item => item.preset.name === name)
     if (!template?.queue || template.unavailable) return
-    if (!(await confirmQueueReplacement())) return
+    if (!(await confirmPresetReplacement())) return
     const { source, queue } = template
     const next = buildProjectPresetAppliedSnapshot(
       queue.entries,
