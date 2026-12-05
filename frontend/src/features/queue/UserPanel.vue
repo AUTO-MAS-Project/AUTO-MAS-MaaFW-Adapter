@@ -394,15 +394,15 @@ onMounted(async () => {
   loadingContext.value = false
 })
 
-async function save(next: MaaFWTaskSnapshot, preset?: string) {
+async function save(next: MaaFWTaskSnapshot, preset = '') {
   const changes = [
     {
       group: 'Task',
       field: 'TaskSnapshot',
       value: JSON.stringify({ ...next, keepUnchecked: true }),
     },
+    { group: 'Task', field: 'SelectedPreset', value: preset },
   ]
-  if (preset !== undefined) changes.push({ group: 'Task', field: 'SelectedPreset', value: preset })
   requireSaved(await panel.saveConfig(changes, 'commit'))
   importedSnapshot.value = undefined
 }
