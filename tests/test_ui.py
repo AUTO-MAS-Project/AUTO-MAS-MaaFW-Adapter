@@ -6,6 +6,10 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+import maafw_adapter
 from app.api import plugin_router, scripts_router
 from app.api._config_editors import config_editor_context
 from app.config import ConfigCollection, config_manager
@@ -16,10 +20,6 @@ from app.plugin.calls import CallGate
 from app.plugin.frontend import MountedFrontend
 from app.plugin.http import HttpRegistry
 from app.plugin.types import PluginState
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
-
-import maafw_adapter
 from maafw_adapter import panel_api
 from maafw_adapter.config import MaaFWConfig
 from maafw_adapter.plugin import Plugin as Adapter
@@ -30,10 +30,11 @@ PACKAGE = Path(maafw_adapter.__file__).resolve().parent
 LOCALES = ("zh-CN", "en-US", "ja-JP")
 
 
-async def mount_frontend(monkeypatch):
-    scripts = ConfigCollection.build([MaaFWConfig])
+async def mount_frontend(monkeypatch, *, script_payload=None):
+    scripts = ConfigCollection.build([MaaFWConfig], payload=script_payload)
     registry = PluginRegistryCollection.build()
-    await scripts.activate()
+    if script_payload is None:
+        await scripts.activate()
     await registry.activate()
     record_id = registry.add(
         PluginRecord,

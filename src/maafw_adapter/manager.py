@@ -40,10 +40,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-# 基类没有 SDK 出口（已知问题 #9），其余宿主能力都经 auto_mas_core.host 取
-from app.core.notify.lifecycle import NotificationTaskBase as NotificationTaskBase
 from auto_mas_core.host.config import ConfigCollection, config_manager
 from auto_mas_core.host.core import Config, Notify, Publisher
+from auto_mas_core.host.core_notify_lifecycle import NotificationTaskBase
 from auto_mas_core.host.core_notify_task_content import (
     NOTIFY_SCREENSHOT_LIMIT as NOTIFY_SCREENSHOT_LIMIT,
 )
@@ -61,7 +60,7 @@ from auto_mas_core.host.models_notification_report import (
 )
 from auto_mas_core.host.models_schema import WSTaskNoticeData
 from auto_mas_core.host.models_task import ScriptItem, UserItem
-from auto_mas_core.host.task_game import current_game_session, game_target_id
+from auto_mas_core.host.task_game import game_target_id
 from auto_mas_core.host.task_run_flow import point
 from auto_mas_core.host.utils import TASK_MODE_ZH, get_logger
 from maafw_adapter_kit.backup_archive import (
@@ -93,7 +92,6 @@ from maafw_adapter_kit.services import (
     PROJECT_UPDATE_PREFETCH,
     PROJECT_UPDATE_PREFETCH_DISCARD,
     PROJECT_UPDATE_UPDATE,
-    Operation,
     ProjectOpener,
     ProjectOpenResult,
     Reply,
@@ -190,6 +188,10 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         self.runnable_user_uids: list[uuid.UUID] = []
         self.emulator_manager: DeviceBase | None = None
         self._device_provider = device_provider
+        self._parent_device = None
+        self._account_game_ticket = None
+        self._account_owner = None
+        self._account_ticket = None
         # check() 获取 X 锁，运行及用户收尾直接修改原配置，最后释放。
         self._script_locked = False
         # 插件路径：L2 建 L3 之前已经拿了托管 X 锁（不可重入），这里只记下宿主锁着的
@@ -215,10 +217,6 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         self.project_update_logs: list[str] = []
         self._auto_update_mode: AutoUpdateMode = "Off"
         # 项目服务（打开 / 更新 / 环境确认 / 收尾 / 预下载）：过程输出经 _on_project_event 回来。
-        # 收尾期间用户点了停止（_on_finalize_cancel_requested）：在途的更新 / 环境确认经 _stop 停下，
-        # 之后才开始的带 stop_requested 开始（原来项目会话的 stop()）。
-        self._project_stop_requested = False
-        self._project_ops: set[Operation] = set()
         # 队列预下载留下的候选（项目更新服务的 prefetch_token），运行前更新时交回核对后用。
         self._prefetch_token: str | None = None
         # 打开项目成功时的租约（``view_path`` / ``interface_path`` / ``version``），运行前自检用。
@@ -400,28 +398,16 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
 
         return "Pass"
 
-    async def _resolve_emulator_manager(
-        self,
-        script_config: MaaFWConfig,
-    ) -> DeviceBase | None:
-        """按托管级模拟器配置取实例；未配置时返回 None。
-
-        ADB controller 缺模拟器时由 runner_task 自己抛出可读错误，这里不预判
-        controller 类型 —— 判定要读 interface，属于运行编排的职责。
-        """
-
-        emulator_id = str(game_target_id(script_config) or "").strip()
-        if not emulator_id or emulator_id == "-":
+    async def _resolve_emulator_manager(self, script_config) -> DeviceBase | None:
+        if self._device_provider is not None:
+            return await self._device_provider(str(game_target_id(script_config)))
+        if self.device is None:
             return None
-
         from auto_mas_core.host.core import GameManager
 
-        device_provider = self._device_provider or GameManager.get_emulator_instance
-        try:
-            return await device_provider(emulator_id)
-        except Exception as exc:  # noqa: BLE001 - 缺模拟器不该拦住 Win32 项目
-            logger.warning(f"MFW 内置运行取模拟器实例失败，将按无模拟器继续：{exc}")
-            return None
+        return await GameManager.get_emulator_instance(
+            self.device.control.config.uid, device=self.device
+        )
 
     @staticmethod
     async def _runtime_pool_route() -> SimpleNamespace:
@@ -469,6 +455,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             project_update_logs=self._take_project_update_logs(),
             signal_tracker=self.signal_tracker,
         )
+        task.device = self.device
         task.history = self.history
         task.callbacks = self.callbacks
         task.maafw_runtime_pool_root = route.root
@@ -597,40 +584,13 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             data=WSTaskNoticeData(level=level, message=message),
         )
 
-    def _on_finalize_cancel_requested(self) -> None:
-        """收尾期间用户点了停止：让运行后更新 / 环境确认按停止处理（原来项目会话的 stop()）。
-
-        同步执行、不等：在途的更新 / 环境确认经共用库 ``Operation.stop()`` 发 ``_stop``；之后才开始
-        的带 ``stop_requested`` 开始（:meth:`_project_operation`）。
-        """
-
-        self._project_stop_requested = True
-        for operation in list(self._project_ops):
-            operation.stop()
-        if self.inner_task is not None and not self._inner_finalized:
-            self.inner_task.stopped_manually = True
-            self.inner_task._on_finalize_cancel_requested()
-
-    def _stop_seen(self) -> bool:
-        """用户已经要求停止（停在主任务里，或收尾进行中又点了停止）。"""
-
-        return self.stopped_manually or self._project_stop_requested
-
     async def _project_operation(
         self, family: str, request: Mapping[str, Any]
     ) -> Reply:
-        """跑一个能被「收尾期间停止」停下的项目长操作（运行前 / 后更新、环境确认）。"""
-
-        operation = service_client("项目更新").operation(
-            family, on_event=self._on_project_event
+        """项目操作自行响应取消，等服务确认停止并关闭作业后再传播取消。"""
+        return await service_client("项目更新").run(
+            family, request, on_event=self._on_project_event
         )
-        if self._project_stop_requested:
-            operation.stop()
-        self._project_ops.add(operation)
-        try:
-            return await operation.run(request)
-        finally:
-            self._project_ops.discard(operation)
 
     def _record(self) -> dict[str, Any]:
         """本托管此刻的托管记录（共用库 ``record_payload``，每次现读配置）。"""
@@ -650,7 +610,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         """
 
         assert self.script_config is not None
-        sync_group = self._users_completed and not self._stop_seen()
+        sync_group = self._users_completed and not self.stopped_manually
         # 收尾项目（项目服务 finish_*）：组同步、写穿巡检、清本轮开始前轮转出来的原生日志备份
         reply = await service_client("收尾项目").run(
             PROJECT_FINISH,
@@ -668,7 +628,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             raise RuntimeError(reply.message)
         if sync_group:
             # 切了版本要确认一次运行环境（isolated_venv 可能整个重建，分钟级），放到代理
-            # 结果推送之后由 final_task 做，别让它耽误报告。没做成的，标记里
+            # 结果推送后回到可取消的主流程确认。没做成的，标记里
             # envConfirmedFor 仍欠着，下次运行前检查会补。
             self._post_run_env_confirm = bool(reply.get("env_confirm_needed"))
 
@@ -842,58 +802,86 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
                     await self._finalize_inner_task()
                     self._reclaim_unused_update_logs()
             finally:
-                session = current_game_session.get()
-                if session is not None:
-                    await session.release_account()
+                from auto_mas_core.services import wait_until_settled
+
+                await wait_until_settled(
+                    asyncio.create_task(self._release_account_game())
+                )
         self._users_completed = True
+        # 基类完成同一份保存、清理和汇报后，在可取消的主流程确认运行环境。
+        await self._run_final_task()
+        if (
+            self.execution.error is None
+            and self._post_run_env_confirm
+            and not self.stopped_manually
+        ):
+            await self._ensure_project_environment("AfterRun")
 
     async def _select_account_game(self, index: int, user_id: uuid.UUID) -> bool:
-        """按账号选定游戏会话；选定失败时只把这个账号记异常并说明原因，返回 False。
+        from auto_mas_core.devices.task import acquire_configured_device
+        from auto_mas_core.host.core import History
+        from auto_mas_core.host.models_schema import HistoryWrite
 
-        与旧专项 ``TaskExecuteBase.spawn`` 同一约定：账号绑定为「-」时沿用托管级目标
-        （目标没变，``select`` 直接返回）；另绑了目标就换成它的，失败交回会话、继续下一个
-        账号。选定之后重取模拟器：账号任务开关模拟器、取 ADB 都要用这次选定的那台，
-        留底的实例不能还是托管级或上一个账号的。
-        """
-
-        session = current_game_session.get()
-        if session is None:
-            return True
         assert self.user_config is not None
-        assert self.script_config is not None
         owner = self.user_config[user_id]
-        if self._account_emulator_without_device(owner):
-            # 另绑了模拟器却没选实例：会话只订阅游戏、没有设备，之后设备会回落到托管的，
-            # 运行前检查放行、到取 ADB 才报错并把用户指向托管页，这里直接按选定失败处理。
-            await session.release()
-            await self._fail_account_game(
-                index,
-                user_id,
-                "账号绑定的模拟器未选择实例，请在账号的「账号绑定」里选择设备",
-            )
-            return False
+        self._account_owner = owner
+        self.device = None
+        self.emulator_manager = None
         try:
-            await session.select(owner)
-        except Exception as exc:  # noqa: BLE001 - 目标已删、设备失效、绑定被拒
-            await session.release()
-            await self._fail_account_game(
-                index, user_id, str(exc) or type(exc).__name__
+            while self._account_ticket is None:
+                if self.user_config.get(user_id) is not owner:
+                    raise ValueError("账号配置已删除或替换")
+                self._account_ticket = await owner.try_lock_x(cascade=True)
+                if self._account_ticket is None:
+                    await self.script_info.set_log("等待账号配置锁")
+                    await asyncio.sleep(1)
+            if owner.game.game_id == "@parent":
+                self.device = self._parent_device
+            else:
+                (
+                    self._account_game_ticket,
+                    self.device,
+                ) = await acquire_configured_device(
+                    owner,
+                    subscriber_id=self.task_info.uid,
+                    usage=self.script_info.user_list[index].info.name,
+                )
+            self.emulator_manager = await self._resolve_emulator_manager(
+                self.script_config
             )
+            return True
+        except Exception as error:
+            await self._fail_account_game(index, user_id, str(error))
+            user = self.script_info.user_list[index]
+            try:
+                await History.record(
+                    HistoryWrite(
+                        time=datetime.now().astimezone(),
+                        username=user.info.name,
+                        script_name=self.script_info.info.name,
+                        status="error",
+                        message=f"账号游戏资源准备失败，未进入 MFW 执行：{error}",
+                        logs=self.script_info.current.log + str(error),
+                    )
+                )
+            except Exception as failure:
+                logger.warning(f"资源准备失败历史保存失败：{failure}")
             return False
-        self.emulator_manager = await self._resolve_emulator_manager(self.script_config)
-        return True
 
-    @staticmethod
-    def _account_emulator_without_device(owner) -> bool:
-        """账号另绑了模拟器目标、设备却是「-」；目标已不存在时不拦，留给 select 报原因。"""
+    async def _release_account_game(self) -> None:
+        from auto_mas_core.host.core import GameManager
 
-        from auto_mas_core.host.core import Config
-
-        binding = owner.game
-        if binding.game_id == "-" or binding.device_id != "-":
-            return False
-        target = Config.GameConfig.get(binding.game_id)
-        return target is not None and target.info.type == "emulator"
+        try:
+            if self._account_game_ticket is not None:
+                await GameManager.unsubscribe(self._account_game_ticket)
+        finally:
+            self._account_game_ticket = None
+            self.device = self._parent_device
+            self.emulator_manager = None
+            if self._account_ticket is not None:
+                await self._account_owner.unlock(self._account_ticket)
+                self._account_ticket = None
+            self._account_owner = None
 
     async def _fail_account_game(
         self, index: int, user_id: uuid.UUID, reason: str
@@ -1070,14 +1058,6 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
                 maintenance_users=maintenance_users,
                 waiting_users=waiting_users,
             )
-
-        # 收尾组同步可能切到兄弟脚本已经更新的版本，报告发出后补充确认环境。
-        # 不在收尾启动新一轮下载；更新统一在下一次账号任务开始前执行。
-        if not self._users_completed or self._stop_seen():
-            return
-        if self._post_run_env_confirm:
-            # 收尾组同步切了版本（兄弟脚本在本轮期间更新了）：报告已经发出，再确认环境。
-            await self._ensure_project_environment("AfterRun")
 
     async def _push_proxy_report(
         self,

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 # 通知格式没有 SDK 出口（已知问题 #9），其余宿主能力都经 auto_mas_core.host 取
-import app.core.notify.formats.maafw as _format_maafw
+import auto_mas_core.host.core_notify_formats_maafw as _format_maafw
 from auto_mas_core.host.core import Config, Notify, Publisher
 from auto_mas_core.host.core_notify_task_content import (
     NOTIFY_SCREENSHOT_LIMIT as NOTIFY_SCREENSHOT_LIMIT,
@@ -40,7 +40,6 @@ from auto_mas_core.host.task_client import (
 from auto_mas_core.host.task_emulator_core import close_emulator
 from auto_mas_core.host.task_game import (
     game_device_id,
-    game_is_emulator,
     game_target_id,
 )
 from auto_mas_core.host.task_run_flow import (
@@ -447,8 +446,10 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                 return MAINTENANCE_SKIP_MESSAGE
 
             if self.run_plan.controllerType == "Adb":
-                emulator_id = game_target_id(self.script_config)
-                emulator_index = game_device_id(self.script_config)
+                emulator_id = game_target_id(self.cur_user_config)
+                emulator_index = game_device_id(
+                    self.cur_user_config, device=self.device
+                )
                 if emulator_id == "-" or emulator_index in ("", "-"):
                     await self.cur_user_item.set_state(status="异常")
                     return (
@@ -940,14 +941,18 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         game_path_error: Exception | None = None
         launcher_path_error: Exception | None = None
         try:
-            raw = str(client_executable_path(self.script_config) or "").strip()
+            raw = str(
+                client_executable_path(self.cur_user_config, device=self.device) or ""
+            ).strip()
             game_path = Path(raw) if raw else None
         except Exception as exc:
             if not for_close:
                 raise
             game_path_error = exc
         try:
-            launcher_path = client_launcher_path(self.script_config)
+            launcher_path = client_launcher_path(
+                self.cur_user_config, device=self.device
+            )
         except Exception as exc:
             if not for_close:
                 raise
@@ -1088,7 +1093,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         return resolve_run_selection(
             interface_model,
             configured_controller=str(self.script_config.Info.Controller or ""),
-            emulator_selected=game_is_emulator(self.script_config),
+            emulator_selected=self.emulator_manager is not None,
             configured_resource=str(self.script_config.Info.Resource or ""),
         )
 
@@ -1106,8 +1111,8 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         if plan.controllerType == "Adb":
             state = self._adb_state
             address, device_info = await self._resolve_adb_address()
-            emulator_id = str(game_target_id(self.script_config) or "")
-            device_uid = game_device_id(self.script_config)
+            emulator_id = str(game_target_id(self.cur_user_config) or "")
+            device_uid = game_device_id(self.cur_user_config, device=self.device)
             # 通用 MaaFW 没有运行前登录钩子，不向 Toolkit 补找 adb。
             paths = self._dispatched(
                 await runner.call(
@@ -1121,6 +1126,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                         host_adb_path=state.adb_path,
                         ask_toolkit="never",
                     ),
+                    device=self.device,
                 )
             )
             state.adb_path = paths.get("host_adb_path")
@@ -1141,6 +1147,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                         configured_screencap_methods=self.script_config.Device.AdbScreencapMethods,
                         configured_input_methods=self.script_config.Device.AdbInputMethods,
                     ),
+                    device=self.device,
                 )
             )
             state.profile = dict(configured["profile"])
@@ -1182,7 +1189,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         if self.emulator_manager is None:
             raise RuntimeError("当前 controller 需要 ADB，请在托管管理页选择模拟器")
 
-        emulator_index = game_device_id(self.script_config)
+        emulator_index = game_device_id(self.cur_user_config, device=self.device)
         if emulator_index in ("", "-"):
             raise RuntimeError("当前 controller 需要 ADB，请在托管管理页选择模拟器实例")
 
@@ -1214,7 +1221,8 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         """脚本专用 adb server 的进程环境（``host_client.script_adb_env``）。"""
 
         return await script_adb_env(
-            self.emulator_manager, game_device_id(self.script_config)
+            self.emulator_manager,
+            game_device_id(self.cur_user_config, device=self.device),
         )
 
     async def _run_maafw(self, device_config: Mapping[str, Any]) -> MaaFWRunResult:
@@ -1277,7 +1285,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             extra_env=extra_env,
             # 桌面分身目标由运行服务在这次调用里读（current ContextVar）；ModAVD 给模拟器 id
             avd_emulator_id=(
-                str(game_target_id(self.script_config) or "")
+                str(game_target_id(self.cur_user_config) or "")
                 if profile is not None and profile.get("emulator_type") == "avd"
                 else None
             ),
@@ -1302,7 +1310,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         )
         self._plan_op = operation
         try:
-            reply = await operation.run(request)
+            reply = await operation.run(request, device=self.device)
         finally:
             if self._plan_op is operation:
                 self._plan_op = None
