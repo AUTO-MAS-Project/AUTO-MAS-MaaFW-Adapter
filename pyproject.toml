@@ -18,12 +18,12 @@ keywords = [
 # 直接导入两块库与专项共用库，写次版本上限；三块服务插件（agent 环境、运行、项目更新）只经服务调用、不导入它们的模块，只写下限。
 # 原生面板使用 beta.2 宿主注入的 usePanel。
 dependencies = [
-  "auto-mas-core>=5.10.0b2,<6",
-  "auto-mas-maafw-interface>=0.3.1,<0.4",
-  "auto-mas-maafw-native>=0.3.0,<0.4",
+  "auto-mas-core==5.10.0b2.dev3",
+  "auto-mas-maafw-interface>=0.3.2,<0.4",
+  "auto-mas-maafw-native>=0.3.1,<0.4",
   "auto-mas-maafw-adapter-kit>=0.3.2,<0.4",
-  "auto-mas-maafw-agent-env>=0.3.0",
-  "auto-mas-maafw-runner>=0.3.0",
+  "auto-mas-maafw-agent-env>=0.3.2",
+  "auto-mas-maafw-runner>=0.3.2",
   "auto-mas-maafw-project-update>=0.3.3",
 ]
 

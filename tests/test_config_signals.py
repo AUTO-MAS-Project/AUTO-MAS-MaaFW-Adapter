@@ -8,20 +8,101 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from app.config import config_manager
+from app.core import Config
+from app.plugin.services import ServiceRegistry
+from app.plugin.types import LifecycleContext, PluginState
 from maafw_adapter_kit import default_snapshot
 from maafw_adapter_kit.config_signals import bind_config_signals
 from maafw_adapter_kit.default_snapshot import is_empty_task_snapshot
-from maafw_adapter_kit.services import PROJECT_SCRIPT_CLONED, PROJECT_SCRIPT_REMOVED
+from maafw_adapter_kit.services import (
+    PROJECT_OWNER_REGISTER,
+    PROJECT_OWNER_UNREGISTER,
+    PROJECT_SCRIPT_CLONED,
+    PROJECT_SCRIPT_REMOVED,
+)
 from maafw_native.layout import view_dir
 from maafw_project_update.api import embedded
 from maafw_project_update.host import owners
 from maafw_project_update.host.owner_services import ServiceOwnerEntry
+from maafw_project_update.plugin import Plugin as ProjectPlugin
 from test_ui import mount_frontend
 
-from app.config import config_manager
-from app.core import Config
 from maafw_adapter.config import MaaFWConfig, MaaFWUserConfig
-from maafw_adapter.plugin import OWNER_NAME, OWNER_SERVICE
+from maafw_adapter.plugin import OWNER_NAME, OWNER_SERVICE, Plugin
+from maafw_adapter.services import SLOT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "saved", "expected"),
+    [("Win32", "desktop", None), ("Adb", "main", "unsupported_config")],
+)
+async def test_desktop_session_follows_project_controller(
+    monkeypatch, tmp_path, kind, saved, expected
+):
+    from maafw_native.layout import view_dir
+
+    monkeypatch.chdir(tmp_path)
+    await mount_frontend(monkeypatch)
+    payload = {"Run": {"ExecutionSession": saved}} if saved == "desktop" else {}
+    uid, script = await Config.add_script("MaaFW", payload=payload)
+    assert script.Run.ExecutionSession == saved
+    assert Plugin.decl.desktop_session_reason(script, False) == "unsupported_config"
+    probe = Plugin.decl.desktop_session_reason(script, False, defer_io=True)
+    assert callable(probe)
+    root = view_dir(str(uid))
+    root.mkdir(parents=True)
+    (root / "interface.json").write_text(
+        json.dumps(
+            {
+                "interface_version": 2,
+                "name": "SessionTest",
+                "controller": [{"name": "Test", "type": kind}],
+                "task": [{"name": "Daily", "entry": "Daily"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert await asyncio.to_thread(probe) == expected
+    assert Plugin.decl.desktop_session_reason(script, True) == expected
+
+
+@pytest.mark.asyncio
+async def test_failed_activation_releases_owner_and_config_signals(monkeypatch):
+    """宿主挂载失败后须能重新启用，不遗留上一实例的属主和复制回调。"""
+    await mount_frontend(monkeypatch)
+    monkeypatch.setattr(owners, "_OWNERS", {})
+    registry = ServiceRegistry()
+    project = ProjectPlugin()
+    project.bind_services(registry)
+    for service in (PROJECT_OWNER_REGISTER, PROJECT_OWNER_UNREGISTER):
+        handler = getattr(project, project.provides_services[service])
+        registry.register(service, handler, owner="maafw_project_update")
+    adapter = Plugin()
+    adapter.bind_services(registry)
+    await adapter.pre_enable()
+    await adapter.on_enable()
+    try:
+        assert owners.registered_owners() == (OWNER_NAME,)
+        assert SLOT.bound
+        await adapter.on_fail_cleanup(
+            PluginState.ENABLING, LifecycleContext.NORMAL, RuntimeError("路由冲突")
+        )
+        assert owners.registered_owners() == ()
+        assert not SLOT.bound
+        source, _ = await Config.add_script(
+            "MaaFW", payload={"Embedded": {"FollowSource": True}}
+        )
+        # 未订阅时复制只走宿主，专项不会在目标上关闭跟随来源。
+        _, copied = await Config.add_script("MaaFW", str(source))
+        assert copied.Embedded.FollowSource
+        await adapter.on_enable()
+        assert owners.registered_owners() == (OWNER_NAME,)
+    finally:
+        await adapter.on_disable()
+    assert owners.registered_owners() == ()
+    assert not SLOT.bound
 
 
 @pytest.mark.asyncio

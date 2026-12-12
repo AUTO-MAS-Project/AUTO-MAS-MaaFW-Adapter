@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PluginPanelContext } from '@auto-mas/host'
+import { selectPopup } from '../../shared/popup'
 import { useOperationFeedback } from '../../shared/operationFeedback'
 import { panelTranslator } from '../../shared/translatePanel'
 import { requireSaved } from '../../shared/requireSaved'
@@ -132,6 +133,7 @@ function saveLimitModal() {
             <span class="maafw-form-label">{{ t(field) }}</span>
           </template>
           <a-select
+            v-bind="selectPopup"
             :value="periodValues(field)"
             mode="multiple"
             size="large"
@@ -176,6 +178,7 @@ function saveLimitModal() {
 
   <a-modal
     v-model:open="limitModalOpen"
+    wrap-class-name="mas-plugin-maafw_adapter"
     :title="t('taskLimits')"
     :width="560"
     :confirm-loading="working"

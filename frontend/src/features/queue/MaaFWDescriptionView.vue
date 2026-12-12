@@ -4,7 +4,7 @@
     <div v-if="renderedHtml" @click="handleContentClick" v-html="renderedHtml" />
     <div v-else class="description-plain">{{ content }}</div>
     <!-- eslint-enable vue/no-v-html -->
-    <AppModal v-model:open="previewOpen" footer="none" width="80%">
+    <AppModal v-model:open="previewOpen" wrap-class-name="mas-plugin-maafw_adapter" footer="none" width="80%">
       <img
         v-if="previewImage"
         :src="previewImage"

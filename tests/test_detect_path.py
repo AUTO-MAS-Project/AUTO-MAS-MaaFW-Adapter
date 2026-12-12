@@ -36,7 +36,7 @@ def detect_path():
         ("interface.jsonc", "$project_name", "TestProject"),
     ],
 )
-async def test_detect_path_matches_legacy_http(
+async def test_detect_path_matches_plugin_http(
     tmp_path, detect_path, filename, label, name
 ):
     (tmp_path / filename).write_text(
@@ -56,7 +56,9 @@ async def test_detect_path_matches_legacy_http(
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as http:
-        response = await http.post("/api/scripts/maafw/project/detect", json=request)
+        response = await http.post(
+            "/api/plugin/maafw_adapter/maafw/project/detect", json=request
+        )
 
     assert response.status_code == 200
     data = {"loadable": True, "name": name, "version": "1.2.3", "error": None}

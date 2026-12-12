@@ -9,7 +9,7 @@ export const maafwMissingTaskName = (taskId: string) => {
 }
 
 /** 加密存储的密码字段前缀，与后端 option_secrets 一致；这种值一律不显示 */
-const SECRET_VALUE_PREFIX = 'mas-dpapi:'
+export const SECRET_VALUE_PREFIX = 'mas-dpapi:'
 const MASKED_VALUE = '******'
 
 export type MaaFWMissingTaskSettingRow = { key: string; label: string; value: string }

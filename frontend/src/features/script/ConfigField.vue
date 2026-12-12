@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PluginPanelContext, PluginPanelValue } from '@auto-mas/host'
+import { selectPopup } from '../../shared/popup'
 import { useOperationFeedback } from '../../shared/operationFeedback'
 import { panelTranslator } from '../../shared/translatePanel'
 import { requireSaved } from '../../shared/requireSaved'
@@ -94,6 +95,7 @@ function pick() {
 
     <a-select
       v-if="kind === 'select'"
+      v-bind="selectPopup"
       size="large"
       :value="currentValue ? String(currentValue) : undefined"
       :disabled="disabled"

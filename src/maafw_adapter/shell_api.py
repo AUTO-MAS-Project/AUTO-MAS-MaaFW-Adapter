@@ -47,7 +47,7 @@ from maafw_interface.interface.loader import (
     MaaFWInterfaceLoadError,
     load_interface_model_cached,
 )
-from maafw_interface.interface.models import MaaFWInterface
+from maafw_interface.interface.models import MaaFWInterface, password_input_names
 from maafw_interface.interface.preview import interface_text_translator
 from maafw_interface.interface.task_config import (
     normalize_global_options,
@@ -67,6 +67,7 @@ from .shell_instances import (
     plan_instance_import,
     scan_shell_instances,
 )
+from .snapshot_privacy import masked_global_inputs, public_queue_snapshot
 
 #: 端点日志沿用原来记在项目更新端点下的名字
 logger = get_logger("托管管理 API")
@@ -256,21 +257,19 @@ def _task_update(plan: ShellImportPlan) -> dict[str, Any]:
     }
 
 
-def _stored_snapshot(update: dict[str, Any]) -> dict[str, Any] | None:
-    """``update_user`` 写完之后 ``update`` 里的任务快照（特调整理、密码加密都原地改在这份字典上）。"""
-
-    stored = (update.get("Task") or {}).get("TaskSnapshot")
-    try:
-        snapshot = json.loads(stored) if isinstance(stored, str) else stored
-    except ValueError:
-        return None
-    return snapshot if isinstance(snapshot, dict) else None
+def _stored_snapshot(user: Any) -> dict[str, Any]:
+    """从已提交账号读取特调整理后的任务，宿主校验、保存时不会原地改请求字典。"""
+    stored = user.Task.TaskSnapshot
+    snapshot = json.loads(stored) if isinstance(stored, str) else stored
+    if not isinstance(snapshot, dict):
+        raise ValueError("账号任务快照格式不正确")
+    return snapshot
 
 
 def _mark_imported(
     result: MaaFWShellInstanceImportItem,
     plan: ShellImportPlan,
-    update: dict[str, Any],
+    snapshot: dict[str, Any],
 ) -> str:
     """把换算结果填进成功的结果项；返回日志末尾的跳过说明（没有跳过为空串）。
 
@@ -278,8 +277,7 @@ def _mark_imported(
     账号），按换算时的数报会比账号页上看到的多。
     """
 
-    snapshot = _stored_snapshot(update)
-    order = snapshot.get("taskOrder") if snapshot is not None else None
+    order = snapshot.get("taskOrder")
     result.success = True
     result.importedTaskCount = (
         len(order) if isinstance(order, list) else plan.task_count
@@ -478,27 +476,29 @@ async def apply_shell_instance_to_user(
         ),
         context.interface,
     )
-    update: dict[str, dict[str, Any]] = {"Task": _task_update(plan)}
     try:
-        # update_user 原地改 update：特调整理（M9A 收走受管任务、切换账号并进 Info）与密码加密
-        # 都写回这份字典，写完它就是实际落盘的样子
-        await Config.update_user(script_id, user_id, update)
+        await Config.update_user(script_id, user_id, {"Task": _task_update(plan)})
+        stored = _stored_snapshot(user)
     except Exception as exc:  # noqa: BLE001 - 脚本运行中等情况会拒绝写入
         logger.warning(f"覆盖外壳配置实例 {instance.id} 到账号 {user_id} 失败：{exc}")
         result.error = f"写入账号配置失败: {exc}"
         return MaaFWApiReply(data={"result": result})
 
-    skipped_note = _mark_imported(result, plan, update)
+    skipped_note = _mark_imported(result, plan, stored)
     logger.info(
         f"已把 {instance.source} 实例「{instance.name}」的任务队列覆盖到用户"
         f"「{result.name}」（{user_id}）：{result.importedTaskCount} 个任务{skipped_note}"
     )
-    # 交回实际落盘的快照与特调改过的 Info：界面拿到就刷新本地状态，不用回头拉一次账号配置；
-    # 交 plan.snapshot 的话，M9A 收走的受管任务会留在页面队列里、账号也对不上
-    stored = update["Task"]["TaskSnapshot"]
-    snapshot = json.loads(stored) if isinstance(stored, str) else stored
-    info = dict(update.get("Info") or {})
-    return MaaFWApiReply(data={"result": result, "snapshot": snapshot, "info": info})
+    snapshot = public_queue_snapshot(
+        stored, password_input_names(context.interface), include_globals=True
+    )
+    return MaaFWApiReply(
+        data={
+            "result": result,
+            "snapshot": snapshot,
+            "maskedGlobalInputs": masked_global_inputs(stored, snapshot),
+        }
+    )
 
 
 def _user_global_options(user: Any, interface: MaaFWInterface) -> dict[str, Any]:
@@ -565,20 +565,20 @@ async def _import_one(
         return result
 
     try:
-        uid, _ = await Config.add_user(script_id)
+        uid, user = await Config.add_user(script_id)
     except Exception as exc:  # noqa: BLE001 - 脚本运行中等情况会拒绝新增
         logger.warning(f"导入外壳配置实例 {instance.id} 时新增账号失败：{exc}")
         result.error = f"新增用户失败: {exc}"
         return result
     # 只写名字：Info.Controller / Info.Resource 保持空串，与账号页保存的形状一致——
-    # 运行器与账号页都只看托管级的这两项，写进账号配置没有作用。留着引用：update_user
-    # 原地改它，写完就是实际落盘的样子（任务数按它报）
+    # 运行器与账号页都只看托管级的这两项，写进账号配置没有作用。
     update: dict[str, dict[str, Any]] = {
         "Info": {"Name": user_name},
         "Task": _task_update(plan),
     }
     try:
         await Config.update_user(script_id, str(uid), update)
+        stored = _stored_snapshot(user)
     except Exception as exc:  # noqa: BLE001 - 写不进去就把刚建的空用户撤掉
         logger.warning(f"导入外壳配置实例 {instance.id} 时写入账号失败：{exc}")
         try:
@@ -589,7 +589,7 @@ async def _import_one(
         return result
 
     result.userId = str(uid)
-    skipped_note = _mark_imported(result, plan, update)
+    skipped_note = _mark_imported(result, plan, stored)
     logger.info(
         f"已从 {instance.source} 实例「{instance.name}」建账号「{user_name}」（{uid}）："
         f"导入 {result.importedTaskCount} 个任务{skipped_note}"

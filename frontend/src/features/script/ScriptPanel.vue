@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PluginPanelContext } from '@auto-mas/host'
+import { selectPopup } from '../../shared/popup'
 import { provideOperationFeedback } from '../../shared/operationFeedback'
 import { panelTranslator } from '../../shared/translatePanel'
 import { requestEditor } from '../../shared/requestEditor'
@@ -303,6 +304,7 @@ function importShell() {
               <span class="maafw-form-label">{{ t('controller') }}</span>
             </template>
             <a-select
+              v-bind="selectPopup"
               size="large"
               :value="config.Info?.Controller ? String(config.Info.Controller) : undefined"
               :placeholder="t('automatic')"
@@ -329,6 +331,7 @@ function importShell() {
               <span class="maafw-form-label">{{ t('resource') }}</span>
             </template>
             <a-select
+              v-bind="selectPopup"
               size="large"
               :value="config.Info?.Resource ? String(config.Info.Resource) : undefined"
               :placeholder="t('automatic')"
@@ -388,6 +391,7 @@ function importShell() {
               </a-input-group>
               <a-select
                 v-if="packageCandidates.length > 1"
+                v-bind="selectPopup"
                 size="large"
                 :placeholder="t('PackageName')"
                 :disabled="disabled"

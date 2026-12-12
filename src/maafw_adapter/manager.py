@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from auto_mas_core.host.config import ConfigCollection, config_manager
-from auto_mas_core.host.core import Config, Notify, Publisher
+from auto_mas_core.host.core import Config, Notify
 from auto_mas_core.host.core_notify_lifecycle import NotificationTaskBase
 from auto_mas_core.host.core_notify_task_content import (
     NOTIFY_SCREENSHOT_LIMIT as NOTIFY_SCREENSHOT_LIMIT,
@@ -52,13 +52,11 @@ from auto_mas_core.host.core_notify_task_content import (
 from auto_mas_core.host.core_notify_task_content import (
     screenshot_entries as screenshot_entries,
 )
-from auto_mas_core.host.core_ws import protocol
 from auto_mas_core.host.models_emulator import DeviceBase, DeviceProvider
 from auto_mas_core.host.models_notification_report import (
     TaskResultData,
     TaskResultReport,
 )
-from auto_mas_core.host.models_schema import WSTaskNoticeData
 from auto_mas_core.host.models_task import ScriptItem, UserItem
 from auto_mas_core.host.task_game import game_target_id
 from auto_mas_core.host.task_run_flow import point
@@ -232,9 +230,6 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         self._view_maintained = False
         # 收尾组同步切了版本、还欠一次运行环境确认：放到代理结果推送之后再做。
         self._post_run_env_confirm = False
-        # 收尾（final_task）受保护：外层取消被基类挡住、一直等收尾跑完。运行后更新与
-        # 环境确认都在收尾里，用户这时点停止只能靠项目会话的 stop() 让它们提前停下
-        # （``_on_finalize_cancel_requested`` 调）。
 
     async def check(self) -> str:
         """校验 embedded 运行的前置条件，返回 ``"Pass"`` 或用户可读的原因。
@@ -575,15 +570,6 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
 
         event_dispatcher(log=log, point=progress_point, download=download)(event)
 
-    async def _notify_update(
-        self, level: Literal["info", "warning", "error"], message: str
-    ) -> None:
-        await Publisher.send(
-            id=self.task_info.task_id,
-            type=protocol.TASK_NOTICE,
-            data=WSTaskNoticeData(level=level, message=message),
-        )
-
     async def _project_operation(
         self, family: str, request: Mapping[str, Any]
     ) -> Reply:
@@ -684,19 +670,17 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             return
         notice = reply.get("notice")
         if isinstance(notice, Mapping):
-            await self._notify_update(notice["level"], str(notice["message"]))
+            await self.send_notice(
+                level=notice["level"], message=str(notice["message"])
+            )
 
     async def main_task(self) -> None:
         self.check_result = await self.check()
         if self.check_result != "Pass":
             benign = self.check_result in _BENIGN_SKIPS
             await self.script_info.set_state(status="跳过" if benign else "异常")
-            await Publisher.send(
-                id=self.task_info.task_id,
-                type=protocol.TASK_NOTICE,
-                data=WSTaskNoticeData(
-                    level="warning" if benign else "error", message=self.check_result
-                ),
+            await self.send_notice(
+                level="warning" if benign else "error", message=self.check_result
             )
             return
 
@@ -804,9 +788,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             finally:
                 from auto_mas_core.services import wait_until_settled
 
-                await wait_until_settled(
-                    asyncio.create_task(self._release_account_game())
-                )
+                await wait_until_settled(self._release_account_game())
         self._users_completed = True
         # 基类完成同一份保存、清理和汇报后，在可取消的主流程确认运行环境。
         await self._run_final_task()
@@ -900,11 +882,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         if self.script_info.status == "等待":
             await self.script_info.set_state(status="运行")
         await self.script_info.set_log(message)
-        await Publisher.send(
-            id=self.task_info.task_id,
-            type=protocol.TASK_NOTICE,
-            data=WSTaskNoticeData(level="error", message=message),
-        )
+        await self.send_notice(level="error", message=message)
 
     def _reclaim_unused_update_logs(self) -> None:
         """运行前更新的日志交给第一位用户、在它开始运行时并入它的日志落盘；这位用户没进入
@@ -1131,12 +1109,8 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             )
         except Exception as exc:  # noqa: BLE001
             logger.opt(exception=True).warning(f"推送 MFW 代理结果时出现异常: {exc}")
-            await Publisher.send(
-                id=self.task_info.task_id,
-                type=protocol.TASK_NOTICE,
-                data=WSTaskNoticeData(
-                    level="error", message=f"推送 MFW 代理结果时出现异常: {exc}"
-                ),
+            await self.send_notice(
+                level="error", message=f"推送 MFW 代理结果时出现异常: {exc}"
             )
 
     async def _push_signal_notices(self) -> None:

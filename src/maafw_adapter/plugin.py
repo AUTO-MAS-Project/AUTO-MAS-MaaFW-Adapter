@@ -21,7 +21,7 @@
 """注册通用 MFW 的托管、账号、执行外壳、属主服务和外壳配置导入端点。
 
 项目视图和默认任务快照通过配置集合及字段信号维护；游戏字段约束目标类型，
-``desktop_session`` 按托管当前配置判定桌面分身能力。
+``desktop_session_check`` 按托管当前配置判定桌面分身能力。
 
 规则 L：本包任何位置（含函数体内）都不导入别的插件包（三块服务插件、M9A、MSS）；要它们做的
 事一律经服务调（``services.client``）。专项共用库 ``maafw_adapter_kit`` 与两块库不是插件。
@@ -52,7 +52,7 @@ from pydantic import ValidationError
 from . import expander as _expander
 from . import lifecycle
 from .api import MaaFWProjectDetectIn, _detect_project
-from .api import router as legacy_router
+from .api import router as project_router
 from .config import MaaFWConfig, MaaFWUserConfig
 from .expander import MaaFWExpander, prefetch_check
 from .panel_api import router as panel_router
@@ -71,17 +71,15 @@ require_config_signals()
 logger = get_logger("MFW 专项插件")
 
 OWNER_NAME = PLUGIN_ID
-#: 属主服务名前缀（``maafw.owner.maafw_adapter.v1``），8 个操作挂在它下面
+#: 属主服务名前缀（``maafw.owner.maafw_adapter.v1``）
 OWNER_SERVICE = owner_service_prefix(OWNER_NAME)
 
 #: 本插件名下托管的属主：项目服务经属主服务现取，按确切类型认领 ``MaaFWConfig``
 OWNER = ConfigOwner(OWNER_NAME, lambda: MaaFWConfig)
 
-router = APIRouter()
-router.include_router(legacy_router)
-router.include_router(
-    panel_router, prefix=f"/api/plugin/{PLUGIN_ID}", include_in_schema=False
-)
+router = APIRouter(prefix=f"/api/plugin/{PLUGIN_ID}")
+router.include_router(project_router)
+router.include_router(panel_router, include_in_schema=False)
 
 
 class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
@@ -93,6 +91,7 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
     }
     owner_entry = OWNER
     api_router = router
+    _owner_registered = False
     decl = ScriptTypeDecl(
         script_type=MaaFWConfig,
         user_type=MaaFWUserConfig,
@@ -102,7 +101,7 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
         prefetch_check=prefetch_check,
         supports_mod_avd=True,
         activity_game=None,
-        desktop_session=lifecycle.supports_desktop_session,
+        desktop_session_check=lifecycle.desktop_session_check,
         first_account_mode="wizard",
         restore_pools=RESTORE_POOLS,
     )
@@ -149,6 +148,7 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
                 owner_register_request(OWNER_NAME, OWNER_SERVICE),
             )
             reply.expect_ok()
+            self._owner_registered = True
             self._disconnect_config_signals = bind_config_signals(
                 Config.ScriptConfig,
                 MaaFWConfig,
@@ -157,16 +157,32 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
                 client=client,
             )
         except BaseException:
-            SLOT.unbind()
+            await self._release_bindings()
             raise
 
     async def on_disable(self):
-        if disconnect := getattr(self, "_disconnect_config_signals", None):
-            disconnect()
-            self._disconnect_config_signals = None
+        await self._release_bindings()
+
+    async def on_fail_cleanup(self, during, lifecycle_context, exc):
+        # on_enable 成功后，宿主仍可能在登记类型或挂载路由时失败。
+        await self._release_bindings()
+
+    async def on_teardown(self):
+        # 退出时宿主不再调用 on_disable，已密封的项目服务自行清理属主。
+        await self._release_bindings()
+
+    async def _release_bindings(self):
+        if not SLOT.bound or SLOT.resolver() is not self.services:
+            return
         try:
+            if disconnect := getattr(self, "_disconnect_config_signals", None):
+                disconnect()
+                self._disconnect_config_signals = None
             # 项目服务已经不在就不用注销（同原来 services.get 拿不到时跳过）
-            if self.services.get(PROJECT_OWNER_UNREGISTER) is not None:
+            if (
+                self._owner_registered
+                and self.services.get(PROJECT_OWNER_UNREGISTER) is not None
+            ):
                 try:
                     reply = await client("on_disable").call_once(
                         PROJECT_OWNER_UNREGISTER, owner_unregister_request(OWNER_NAME)
@@ -176,6 +192,7 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
                 except Exception as exc:  # noqa: BLE001 - 停用不因注销失败中断
                     logger.warning(f"MFW 专项注销属主失败：{exc}")
         finally:
+            self._owner_registered = False
             SLOT.unbind()
 
     async def teardown_blockers(self) -> list[str]:

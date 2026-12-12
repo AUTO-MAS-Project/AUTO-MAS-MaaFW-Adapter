@@ -76,6 +76,7 @@ function capture(event: KeyboardEvent, option: MaaFWOptionInfo, field: Hotkey) {
 
   <a-modal
     v-model:open="modalOpen"
+    wrap-class-name="mas-plugin-maafw_adapter"
     :title="t('hotkeys')"
     :footer="null"
     :width="640"

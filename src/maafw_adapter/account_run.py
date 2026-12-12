@@ -5,14 +5,14 @@ import tempfile
 import time
 import uuid
 from contextlib import suppress
+from contextvars import copy_context
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Mapping
 
-# 通知格式没有 SDK 出口（已知问题 #9），其余宿主能力都经 auto_mas_core.host 取
 import auto_mas_core.host.core_notify_formats_maafw as _format_maafw
-from auto_mas_core.host.core import Config, Notify, Publisher
+from auto_mas_core.host.core import Config, Notify
 from auto_mas_core.host.core_notify_task_content import (
     NOTIFY_SCREENSHOT_LIMIT as NOTIFY_SCREENSHOT_LIMIT,
 )
@@ -22,14 +22,12 @@ from auto_mas_core.host.core_notify_task_content import (
 from auto_mas_core.host.core_notify_task_content import (
     screenshot_entries as screenshot_entries,
 )
-from auto_mas_core.host.core_ws import protocol
 from auto_mas_core.host.models_emulator import DeviceBase, DeviceInfo
 from auto_mas_core.host.models_notification import LocalNotice
 from auto_mas_core.host.models_schema import (
     HistoryAttachmentInput,
     HistorySnapshotStatistic,
     HistoryWrite,
-    WSTaskNoticeData,
 )
 from auto_mas_core.host.models_task import LogRecord, ScriptItem, TaskExecuteBase
 from auto_mas_core.host.services import execute_script_task
@@ -51,6 +49,7 @@ from auto_mas_core.host.utils_common_process_scope import (
     current_process_scope,
 )
 from auto_mas_core.host.utils_common_process_session import desktop_process_target
+from auto_mas_core.services import run_in_worker
 from maafw_adapter_kit.attempt_ledger import MaaFWAttemptLedger
 from maafw_adapter_kit.device_state import (
     MaaFWAdbDeviceState,
@@ -404,22 +403,14 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                 # 线程里调运行服务的同步操作（desktop_check）：解析器在这里于事件循环上取好，线程里
                 # 每次调用、每次重试都经它现取服务
                 thread_client = self._thread_client()
-                build_task = asyncio.create_task(
-                    asyncio.to_thread(self._load_run_state_for_check, thread_client)
+                # 桌面分身目标保存在 ContextVar 中，工作线程也要看到本轮的设置。
+                state = await run_in_worker(
+                    partial(
+                        copy_context().run,
+                        self._load_run_state_for_check,
+                        thread_client,
+                    )
                 )
-                try:
-                    state = await asyncio.shield(build_task)
-                except asyncio.CancelledError:
-                    while not build_task.done():
-                        try:
-                            await asyncio.shield(build_task)
-                        except asyncio.CancelledError:
-                            continue
-                        except Exception:
-                            break
-                    with suppress(Exception):
-                        build_task.result()
-                    raise
                 (
                     self.interface_model,
                     self.base_run_plan,
@@ -510,16 +501,9 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             # runner_task 里各报一遍」同一用意；「异常」状态、本账号日志与统计
             # 照常记（见下面与 final_task），汇总与「仅失败时」推送照常带上它。
             if self.cur_user_item.status == "异常" and not self.project_busy_skipped:
-                await Publisher.send(
-                    id=self.task_info.task_id,
-                    type=protocol.TASK_NOTICE,
-                    data=WSTaskNoticeData(
-                        level="error",
-                        message=(
-                            f"账号 {self.cur_user_item.name} 检查未通过: "
-                            f"{self.check_result}"
-                        ),
-                    ),
+                await self.send_notice(
+                    level="error",
+                    message=f"账号 {self.cur_user_item.name} 检查未通过: {self.check_result}",
                 )
             if self.maintenance_skipped or self.project_busy_skipped:
                 # 同一资源已确认在维护、或项目被占用没跑成：记一份本账号的日志，让代理
@@ -661,11 +645,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                     )
                 if self.cur_user_log is not None:
                     await self.cur_user_log.set_state(status=message)
-                await Publisher.send(
-                    id=self.task_info.task_id,
-                    type=protocol.TASK_NOTICE,
-                    data=WSTaskNoticeData(level="error", message=message),
-                )
+                await self.send_notice(level="error", message=message)
                 if not verdict.retry:
                     break
                 previous_failure = message
@@ -905,13 +885,8 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         logger.exception(f"MaaFW 内置运行任务出现异常: {e}")
         await self._mark_user_crashed(e)
         try:
-            await Publisher.send(
-                id=self.task_info.task_id,
-                type=protocol.TASK_NOTICE,
-                data=WSTaskNoticeData(
-                    level="error",
-                    message=f"MaaFW 内置运行任务出现异常: {e}",
-                ),
+            await self.send_notice(
+                level="error", message=f"MaaFW 内置运行任务出现异常: {e}"
             )
         except Exception:
             pass
@@ -2116,13 +2091,8 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         except Exception as exc:
             logger.opt(exception=True).warning(f"推送 MaaFW 统计信息时出现异常: {exc}")
             with suppress(Exception):
-                await Publisher.send(
-                    id=self.task_info.task_id,
-                    type=protocol.TASK_NOTICE,
-                    data=WSTaskNoticeData(
-                        level="error",
-                        message=f"推送 MaaFW 统计信息时出现异常: {exc}",
-                    ),
+                await self.send_notice(
+                    level="error", message=f"推送 MaaFW 统计信息时出现异常: {exc}"
                 )
 
     async def _send_success_notify(self) -> None:

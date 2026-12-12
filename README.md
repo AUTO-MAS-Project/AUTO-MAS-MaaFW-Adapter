@@ -4,14 +4,15 @@
 
 # AUTO-MAS MaaFW Adapter
 
-通用 MFW 专项插件：托管 `MaaFWConfig`，用宿主迁来的脚本级管理器跑通一轮，并提供外壳配置导入的 3 个端点（`/api/scripts/maafw/shell-instances`、`/import`、`/apply`）。
+通用 MFW 专项插件负责运行 `MaaFWConfig` 托管。项目接口统一使用 `/api/plugin/maafw_adapter/maafw` 前缀，提供项目检查 `/project/detect`、列出外壳实例 `/shell-instances`、导入账号 `/shell-instances/import` 和覆盖队列 `/shell-instances/apply`。列出实例和导入账号保留原有的 MCP 工具名。
+
+覆盖队列成功后，`data.snapshot` 返回账号提交后的队列，口令和密文显示为空串。`data.maskedGlobalInputs` 按选项名列出已隐藏的非空全局字段名。面板再次保存时从当前账号保留这些值，其他空串按用户清空处理。
 
 ## 依赖
 
-- 配套宿主提供 `auto-mas-core>=5.10.0b2,<6`。插件使用集合信号获得复制来源，账号保存复用配置的 `model_validate()` 与 `update()`。
-- `auto-mas-maafw-interface`、`auto-mas-maafw-native`：两块库。
-- `auto-mas-maafw-adapter-kit`：专项共用库（属主入口、密码字段加解密、默认任务队列、保存前整理、备份归档；账号日志与通知文案、运行设置解析、代理次数、信号聚合、项目遥测、良性跳过的几句话）。
-- 插件通过服务调用 agent 环境、运行器和项目更新。此版本需要 `auto-mas-maafw-adapter-kit>=0.3.2,<0.4` 和 `auto-mas-maafw-project-update>=0.3.3`。
+- 开发版按 [pyproject.toml](pyproject.toml) 中的 `auto-mas-core` 精确版本与宿主配套。插件使用集合信号获得复制来源，账号保存复用配置的 `model_validate()` 与 `update()`。
+- `auto-mas-maafw-interface`、`auto-mas-maafw-native` 和 `auto-mas-maafw-adapter-kit` 分别提供项目解析、原生库识别和专项共用逻辑。
+- Agent 环境、运行器和项目更新由三个独立插件提供。运行器和解析库需支持显式传入账号设备句柄，项目服务需支持导入后通知属主补齐账号的默认任务。
 
 宿主必须是不再内置 MFW / M9A / MSS 的让位分支；仍内置时加载会报 `ImportError`。
 
@@ -21,11 +22,12 @@
 - `MaaFWUserConfig.update()` 在保存任务快照前同步全局选项，并按 interface 的声明加密密码字段。
 - 新增账号、加载旧托管或导入项目后，空队列按项目默认任务补齐。读取账号只返回已保存的队列。
 - 复制托管时关闭目标的开发者模式。配置提交后，项目服务按来源载荷建立副本。删除提交后，项目服务清理属于该托管的视图并核对运行池。
-- 游戏字段按所选控制器约束目标类型（Adb 是模拟器，其余是客户端，无法判断时不收窄）；`desktop_session` 在这次运行会选出的控制器是 Win32 时为真。
+- 游戏字段按所选控制器约束目标类型（Adb 是模拟器，其余是客户端，无法判断时不收窄）；只有本轮选择 Win32 控制器时才能使用桌面分身。单托管使用宿主的分身清单，旧字段 Run.ExecutionSession 保留供迁移。
 - 停用前：有托管还没收尾时 `teardown_blockers` 给出原因，宿主拒绝停用、重载、卸载。
-- 跨插件调用：经服务调的经 `services.SLOT`（插件启用时绑宿主给的解析器、停用时解，管理器和外壳从槽里现取服务）。`requires` 按 MFW 服务化方案写全 74 个操作名（共用库的常量拼成）。属主登记走项目服务的 `maafw.project.v1.owner_register` / `owner_unregister`（启用、停用时只试一次），本插件提供属主服务 `maafw.owner.maafw_adapter.v1.<操作>` 的 8 个操作（共用库的 `ConfigOwner` + `OwnerServiceMixin`）。管理器的运行环境自检与运行池路由走 agent 环境服务的 `runtime_check`、`runtime_route`；打开项目、运行前 / 后更新、环境确认、收尾项目、预下载与发现更新走项目服务（打开项目经共用库 `open_project`）；账号运行开运行服务的账号句柄，桌面游戏、设备配置、运行前设置、跑计划走运行服务，资源包修复走项目服务，交回项目预约经共用库 `release_run_reservation`；复制 / 删除托管、外壳配置导入认托管与补视图也走项目服务。源码里不 import 三块服务插件的任何模块（含函数体内）。建计划、打码值、视图目录、判定、尝试记账、上面那些文案与运行设置不经服务插件，直接从两块库和共用库取。
+- 管理器与外壳经 `services.SLOT` 现取服务，依赖清单见 [services.py](src/maafw_adapter/services.py)。插件启用时经 `maafw.project.v1.owner_register` 登记属主，提供 `maafw.owner.maafw_adapter.v1.<操作>` 下的配置读写、锁定和项目就绪回调。挂载失败和停用都会撤销订阅及登记。宿主退出时若已停止服务，项目插件负责清理登记。
+- 运行环境自检和运行池选择走 Agent 环境服务。项目服务处理打开、更新、环境确认、预下载、修复和视图维护。运行服务按账号处理桌面游戏、设备配置、运行前设置与执行计划。服务实现由宿主按需解析，适配器只直接导入共用库。
 - 设备与停止：L2 把托管 handle 显式交给 L3；管理器逐账号解析未选择、`@parent` 或独立绑定，等待账号完整收尾后只释放本层申请的订阅。运行后更新等可选工作放在可取消的主流程，必要停止、保存与恢复归收尾。
-- 通知任务基类和统计通知格式经 `auto_mas_core.host.core_notify_lifecycle`、`core_notify_formats_maafw` 取得，复用宿主原实现。
+- 任务提示统一调用宿主任务基类的 `send_notice()`。通知任务基类和统计通知格式经 `auto_mas_core.host.core_notify_lifecycle`、`core_notify_formats_maafw` 取得。
 
 ## 开发与测试
 
