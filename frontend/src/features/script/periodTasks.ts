@@ -10,30 +10,42 @@ export const isPretaskTask = (task: MaaFWTaskInfo): boolean =>
 export const PERIOD_KEYS = ['DailyOnceTasks', 'WeeklyOnceTasks', 'MonthlyOnceTasks'] as const
 export type PeriodKey = (typeof PERIOD_KEYS)[number]
 
-/** 周期跳过下拉的选项：去掉 pretask 伪任务，label 与 name 不同时才拼括号 */
-export const buildPeriodTaskOptions = (tasks: MaaFWTaskInfo[]) =>
-  tasks
-    .filter(task => !isPretaskTask(task))
-    .map(task => ({
-      label: task.label && task.label !== task.name ? `${task.label}（${task.name}）` : task.name,
-      value: task.name,
-    }))
+/** 周期和时限按任务名保存。相同名称只提供一个选项，标签相同的不同任务仍可分别选择。 */
+export function buildPeriodTaskOptions(tasks: MaaFWTaskInfo[]) {
+  const options = new Map<string, string>()
+  for (const task of tasks) {
+    const { name, label } = task
+    if (!name || isPretaskTask(task) || options.has(name)) continue
+    options.set(name, label && label !== name ? label + '（' + name + '）' : name)
+  }
+  return Array.from(options, ([value, label]) => ({ value, label }))
+}
 
-// ConfigBase 把周期任务列表以 JSON 字符串保存、读回也是字符串；
-// 兼容后端某天直接返回数组的情况，统一收敛成字符串数组。
-export const parseTaskNameList = (value: unknown): string[] => {
-  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === 'string')
-  if (typeof value === 'string' && value.trim()) {
+function taskNames(raw: unknown): string[] {
+  let value = raw
+  if (typeof value === 'string') {
     try {
-      const parsed = JSON.parse(value)
-      return Array.isArray(parsed)
-        ? parsed.filter((item): item is string => typeof item === 'string')
-        : []
+      value = JSON.parse(value)
     } catch {
       return []
     }
   }
-  return []
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((id): id is string => typeof id === 'string' && id.length > 0))]
 }
 
-export const stringifyTaskNameList = (value: string[]): string => JSON.stringify(value)
+export function visiblePeriodTasks(raw: unknown, available: ReadonlySet<string>) {
+  return taskNames(raw).filter(id => available.has(id))
+}
+
+// 预览里找不到的历史任务不交给选择器。保存时仅替换当前可选项，旧 ID 保留一份。
+export function periodTaskUpdate(
+  raw: unknown,
+  selected: unknown,
+  available: ReadonlySet<string>,
+  disabled: boolean
+): string | null {
+  if (disabled || !available.size || !Array.isArray(selected)) return null
+  const hidden = taskNames(raw).filter(id => !available.has(id))
+  return JSON.stringify([...visiblePeriodTasks(selected, available), ...hidden])
+}
