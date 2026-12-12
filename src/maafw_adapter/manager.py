@@ -185,6 +185,8 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         self.user_config: ConfigCollection[MaaFWUserConfig] | None = None
         self.runnable_user_uids: list[uuid.UUID] = []
         self._runnable_owners: dict[uuid.UUID, MaaFWUserConfig] = {}
+        self._runnable_names: dict[uuid.UUID, str] = {}
+        self._account_admitted = False
         self.emulator_manager: DeviceBase | None = None
         self._device_provider = device_provider
         self._parent_device = None
@@ -342,15 +344,14 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         self.user_config = user_config
 
         # 只跑「已启用且剩余天数未耗尽」的用户；单独运行指定了用户时只保留该账号。
-        # 保存初筛时的对象身份，同一 ID 的替换账号只能从下一轮开始执行。
-        self._runnable_owners = {
-            uid: cfg
+        self.runnable_user_uids = [
+            uid
             for uid, cfg in user_config.data.items()
             if cfg.Info.Status
             and cfg.Info.RemainedDay != 0
             and self.task_info.is_target_user(str(uid))
-        }
-        self.runnable_user_uids = list(self._runnable_owners)
+        ]
+        self._snapshot_runnable_users()
         if not self.runnable_user_uids:
             return "MFW 没有可运行的账号，请在账号管理页添加并启用至少一个账号"
 
@@ -677,6 +678,26 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
                 level=notice["level"], message=str(notice["message"])
             )
 
+    def _snapshot_runnable_users(self) -> None:
+        # 初筛后可能等待环境确认或其他账号。已软删的配置连名字也不能再读。
+        assert self.user_config is not None
+        self._runnable_owners = {
+            uid: owner
+            for uid in self.runnable_user_uids
+            if (owner := self.user_config.get(uid)) is not None
+        }
+        self.runnable_user_uids = list(self._runnable_owners)
+        self._runnable_names = {
+            uid: str(owner.Info.Name) for uid, owner in self._runnable_owners.items()
+        }
+
+    def _current_owner(self, uid: uuid.UUID) -> MaaFWUserConfig | None:
+        assert self.user_config is not None
+        owner = self.user_config.get(uid)
+        if owner is None or owner is not self._runnable_owners.get(uid):
+            return None
+        return owner if owner.Info.Status and owner.Info.RemainedDay != 0 else None
+
     async def main_task(self) -> None:
         self.check_result = await self.check()
         if self.check_result != "Pass":
@@ -691,19 +712,15 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         # 脚本保持空表，避免任务总览把占位项显示成真实用户。
         assert self.user_config is not None
         assert self.script_config is not None
-        # 调用方也可以直接指定本轮账号列表。展示和额度预检都使用同一份快照。
         if not self._runnable_owners:
-            self._runnable_owners = {
-                uid: owner
-                for uid in self.runnable_user_uids
-                if (owner := self.user_config.get(uid)) is not None
-            }
-            self.runnable_user_uids = list(self._runnable_owners)
+            self._snapshot_runnable_users()
+        # 显示候选名单不代表已准入，不能让全部失效的队列触发完成后的电源操作。
+        self.script_info.report_account_admission(False)
         await self.script_info.set_users(
             [
                 UserItem(
                     user_id=str(uid),
-                    name=self._runnable_owners[uid].Info.Name,
+                    name=self._runnable_names[uid],
                     status="等待",
                 )
                 for uid in self.runnable_user_uids
@@ -736,8 +753,9 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         self._auto_update_mode = await self._resolve_auto_update_mode()
         today = proxy_today()
         if all(
-            proxy_times_used_up(self._runnable_owners[uid], self.script_config, today)
+            proxy_times_used_up(owner, self.script_config, today)
             for uid in self.runnable_user_uids
+            if (owner := self._current_owner(uid)) is not None
         ):
             logger.info(
                 f"MFW 本轮账号今日代理次数都已达上限（{self.script_info.name}），"
@@ -799,7 +817,15 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             finally:
                 from auto_mas_core.services import wait_until_settled
 
-                await wait_until_settled(self._release_account_game())
+                try:
+                    await wait_until_settled(self._release_account_game())
+                except Exception as exc:
+                    # 账号级清理失败不能覆盖取消，也不能阻断其他账号。
+                    logger.opt(exception=True).warning(f"账号资源收尾失败：{exc}")
+                    item = self.script_info.user_list[index]
+                    self._user_report_lines[item.user_id] = "账号资源收尾失败"
+                    await item.set_state(status="异常")
+                    await self.script_info.set_log(f"账号 {item.name} 资源收尾失败")
         self._users_completed = True
         # 基类完成同一份保存、清理和汇报后，在可取消的主流程确认运行环境。
         await self._run_final_task()
@@ -819,15 +845,10 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         self.device = None
         self.emulator_manager = None
         try:
-            owner = self._runnable_owners.get(user_id)
             while True:
                 # 加锁会让出执行权，拿到锁的那一轮也要复核，再申请设备和归档。
-                if (
-                    owner is None
-                    or self.user_config.get(user_id) is not owner
-                    or not owner.Info.Status
-                    or owner.Info.RemainedDay == 0
-                ):
+                owner = self._current_owner(user_id)
+                if owner is None:
                     item = self.script_info.user_list[index]
                     reason = "账号已删除、替换、停用或剩余天数已用尽"
                     await item.set_state(status="跳过")
@@ -835,6 +856,8 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
                     await self.script_info.set_log(f"跳过账号 {item.name}：{reason}")
                     return False
                 if self._account_ticket is not None:
+                    self._account_admitted = True
+                    self.script_info.report_account_admission(True)
                     break
                 self._account_owner = owner
                 self._account_ticket = await owner.try_lock_x(cascade=True)
@@ -884,10 +907,11 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             self._account_game_ticket = None
             self.device = self._parent_device
             self.emulator_manager = None
-            if self._account_ticket is not None:
-                await self._account_owner.unlock(self._account_ticket)
-                self._account_ticket = None
+            owner, ticket = self._account_owner, self._account_ticket
+            self._account_ticket = None
             self._account_owner = None
+            if ticket is not None:
+                await owner.unlock(ticket)
 
     async def _fail_account_game(
         self, index: int, user_id: uuid.UUID, reason: str
@@ -1023,7 +1047,10 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         elif self.check_result == "Pass" and not error_users and not waiting_users:
             # 全员因维护跳过时不能显示成「完成」
             await self.script_info.set_state(
-                status="跳过" if maintenance_users and not completed_users else "完成"
+                status="跳过"
+                if not self._account_admitted
+                or (maintenance_users and not completed_users)
+                else "完成"
             )
         else:
             await self.script_info.set_state(status="异常")
