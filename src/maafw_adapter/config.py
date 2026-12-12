@@ -30,7 +30,6 @@
 
 from __future__ import annotations
 
-import json
 import warnings
 from copy import deepcopy
 from datetime import datetime
@@ -70,11 +69,8 @@ from auto_mas_core.host.models_config_shared import (
     AccountScriptHookFields,
     local_timezone,
     none_as,
-    tag_last_status,
-    tag_notes,
-    tag_proxy,
-    tag_remained_days,
 )
+from maafw_adapter_kit.account_tags import account_tags
 from pydantic import Field
 
 # 配置分组 ``Info`` / ``Notify`` 与 SDK 基类上同名的嵌套类重名（基类的字段是小写的 ``info``、
@@ -172,18 +168,13 @@ class MaaFWUserConfig(UserEntry):
 
     def getTags(self) -> str:
         """生成 MaaFW 账号标签列表"""
-        tags = []
-        last_status = self.Data.LastProxyStatus
-        tags.append(
-            {
-                "text": f"上次：{tag_last_status(last_status)}",
-                "color": "red" if last_status == "失败" else "green",
-            }
+        return account_tags(
+            last_status=self.Data.LastProxyStatus,
+            last_proxy_date=self.Data.LastProxyDate,
+            proxy_times=self.Data.ProxyTimes,
+            remained_day=self.Info.RemainedDay,
+            notes=self.Info.Notes,
         )
-        tags.append(tag_proxy(self, "任务"))
-        tags.append(tag_remained_days(self))
-        tags.append(tag_notes(self))
-        return json.dumps(tags, ensure_ascii=False)
 
     @virtual_field("Info.Tag")
     def compute_Info_Tag(self):

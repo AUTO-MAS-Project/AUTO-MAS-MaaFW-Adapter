@@ -7,24 +7,26 @@ from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
+import auto_mas_core.plugin as sdk_plugin
 import pytest
+import pytest_asyncio
 from app.config import config_manager
 from app.core import Config
+from app.core import Plugin as HostPlugin
+from app.plugin.calls import CallGate
 from app.plugin.services import ServiceRegistry
 from app.plugin.types import LifecycleContext, PluginState
 from maafw_adapter_kit import default_snapshot
 from maafw_adapter_kit.config_signals import bind_config_signals
 from maafw_adapter_kit.default_snapshot import is_empty_task_snapshot
 from maafw_adapter_kit.services import (
-    PROJECT_OWNER_REGISTER,
-    PROJECT_OWNER_UNREGISTER,
     PROJECT_SCRIPT_CLONED,
     PROJECT_SCRIPT_REMOVED,
 )
 from maafw_native.layout import view_dir
 from maafw_project_update.api import embedded
 from maafw_project_update.host import owners
-from maafw_project_update.host.owner_services import ServiceOwnerEntry
+from maafw_project_update.plugin import NO_CLEANUP_ENV
 from maafw_project_update.plugin import Plugin as ProjectPlugin
 from test_ui import mount_frontend
 
@@ -68,41 +70,137 @@ async def test_desktop_session_follows_project_controller(
     assert Plugin.decl.desktop_session_reason(script, True) == expected
 
 
-@pytest.mark.asyncio
-async def test_failed_activation_releases_owner_and_config_signals(monkeypatch):
-    """宿主挂载失败后须能重新启用，不遗留上一实例的属主和复制回调。"""
-    await mount_frontend(monkeypatch)
-    monkeypatch.setattr(owners, "_OWNERS", {})
+def _publish(registry, plugin, owner):
+    """按宿主顺序，在 on_enable 返回后才发布带调用门的服务。"""
+    gate = CallGate()
+    for service, method in plugin.provides_services.items():
+        registry.register(service, gate.wrap(getattr(plugin, method)), owner=owner)
+
+
+@pytest_asyncio.fixture
+async def project_services(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(NO_CLEANUP_ENV, "1")
     registry = ServiceRegistry()
+    monkeypatch.setattr(HostPlugin, "services", registry)
+    assert sdk_plugin.services is registry
     project = ProjectPlugin()
     project.bind_services(registry)
-    for service in (PROJECT_OWNER_REGISTER, PROJECT_OWNER_UNREGISTER):
-        handler = getattr(project, project.provides_services[service])
-        registry.register(service, handler, owner="maafw_project_update")
+    await project.on_enable()
+    try:
+        _publish(registry, project, "maafw_project_update")
+        yield registry
+    finally:
+        if registry.accepting:
+            await project.on_disable()
+        else:
+            await project.on_teardown()
+        registry.unregister_owner("maafw_project_update")
+
+
+@pytest_asyncio.fixture
+async def published_adapter(monkeypatch, project_services):
+    await mount_frontend(monkeypatch)
+    record = Config.plugin_registry.by_name(OWNER_NAME)
+    assert record is not None and record._plugin is not None
+    adapter = record._plugin
+    adapter.bind_services(project_services)
+    await adapter.on_enable()
+    try:
+        _publish(project_services, adapter, OWNER_NAME)
+        yield project_services
+    finally:
+        await adapter.on_disable()
+        project_services.unregister_owner(OWNER_NAME)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["bind", "mount", "disable", "teardown"])
+async def test_cleanup_releases_owner_and_config_signals(
+    monkeypatch, project_services, stage
+):
+    """绑定失败、挂载回滚、停用和退出不能遗留可查询的属主或复制回调。"""
+    await mount_frontend(monkeypatch)
+    registry = project_services
     adapter = Plugin()
     adapter.bind_services(registry)
     await adapter.pre_enable()
-    await adapter.on_enable()
-    try:
-        assert owners.registered_owners() == (OWNER_NAME,)
-        assert SLOT.bound
-        await adapter.on_fail_cleanup(
-            PluginState.ENABLING, LifecycleContext.NORMAL, RuntimeError("路由冲突")
-        )
-        assert owners.registered_owners() == ()
-        assert not SLOT.bound
-        source, _ = await Config.add_script(
-            "MaaFW", payload={"Embedded": {"FollowSource": True}}
-        )
-        # 未订阅时复制只走宿主，专项不会在目标上关闭跟随来源。
-        _, copied = await Config.add_script("MaaFW", str(source))
-        assert copied.Embedded.FollowSource
+
+    if stage == "bind":
+
+        def reject_signals(*args, **kwargs):
+            assert owners.registered_owners() == ()
+            raise RuntimeError("信号绑定失败")
+
+        with monkeypatch.context() as patch:
+            patch.setattr("maafw_adapter.plugin.bind_config_signals", reject_signals)
+            with pytest.raises(RuntimeError, match="信号绑定失败"):
+                await adapter.on_enable()
+    else:
         await adapter.on_enable()
+        assert SLOT.bound
+        assert owners.registered_owners() == ()
+        _publish(registry, adapter, OWNER_NAME)
         assert owners.registered_owners() == (OWNER_NAME,)
-    finally:
+
+    if stage in ("bind", "mount"):
+        # 宿主先撤销服务，随后调用失败收尾。
+        registry.unregister_owner(OWNER_NAME)
+        await adapter.on_fail_cleanup(
+            PluginState.ENABLING, LifecycleContext.NORMAL, RuntimeError("启用失败")
+        )
+    elif stage == "teardown":
+        # 退出仅密封目录，元数据仍在，服务已不可调用。
+        registry.seal()
+        await adapter.on_teardown()
+        assert registry.list_services()[f"{OWNER_SERVICE}.list"] == OWNER_NAME
+    else:
         await adapter.on_disable()
+        registry.unregister_owner(OWNER_NAME)
+
     assert owners.registered_owners() == ()
     assert not SLOT.bound
+    source, _ = await Config.add_script(
+        "MaaFW", payload={"Embedded": {"FollowSource": True}}
+    )
+    _, copied = await Config.add_script("MaaFW", str(source))
+    assert copied.Embedded.FollowSource
+    if stage == "teardown":
+        return
+
+    replacement = Plugin()
+    replacement.bind_services(registry)
+    await replacement.pre_enable()
+    await replacement.on_enable()
+    try:
+        _publish(registry, replacement, OWNER_NAME)
+        assert owners.registered_owners() == (OWNER_NAME,)
+        name, record = owners.find_managed(str(source))
+        assert (name, record.uid) == (OWNER_NAME, str(source))
+    finally:
+        await replacement.on_disable()
+        registry.unregister_owner(OWNER_NAME)
+    assert owners.registered_owners() == ()
+    assert not SLOT.bound
+
+
+@pytest.mark.asyncio
+async def test_mixed_owner_services_cannot_claim_project(published_adapter):
+    registry = published_adapter
+    uid, _ = await Config.add_script("MaaFW")
+    assert owners.find_managed(str(uid))[0] == OWNER_NAME
+    read = f"{OWNER_SERVICE}.read"
+    method = registry.require(read)
+    registry.unregister(read, owner=OWNER_NAME)
+    with pytest.raises(TypeError, match=owners.NO_OWNER_MESSAGE):
+        owners.find_managed(str(uid))
+    # 同一实际方法也须有正确的服务注册者，不能借另一个插件补齐缺口。
+    registry.register(read, method, owner="other")
+    with pytest.raises(TypeError, match=owners.NO_OWNER_MESSAGE):
+        owners.find_managed(str(uid))
+    registry.unregister_owner("other")
+    registry.register(read, method, owner=OWNER_NAME)
+    assert owners.find_managed(str(uid))[0] == OWNER_NAME
 
 
 @pytest.mark.asyncio
@@ -126,7 +224,7 @@ async def test_project_copy_and_cleanup_follow_config_commit(monkeypatch):
         scripts,
         MaaFWConfig,
         MaaFWUserConfig,
-        owner="maafw_adapter",
+        owner=OWNER_NAME,
         client=lambda label: SimpleNamespace(run=run),
     )
     try:
@@ -163,7 +261,7 @@ async def test_project_copy_and_cleanup_follow_config_commit(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["reimport", "reuse", "sync"])
 async def test_same_source_project_fills_empty_account_queue(
-    monkeypatch, tmp_path, operation
+    monkeypatch, tmp_path, operation, published_adapter
 ):
     """来源路径未变时，经属主服务在导入返回前保存项目默认任务。"""
     host = tmp_path / "host"
@@ -182,16 +280,7 @@ async def test_same_source_project_fills_empty_account_queue(
         ),
         encoding="utf-8",
     )
-    await mount_frontend(monkeypatch)
-    record = Config.plugin_registry.by_name(OWNER_NAME)
-    assert record is not None and record._plugin is not None
-    adapter = record._plugin
-    services = {
-        name: getattr(adapter, method)
-        for name, method in adapter.provides_services.items()
-    }
-    owner = ServiceOwnerEntry(OWNER_NAME, OWNER_SERVICE, services)
-    monkeypatch.setitem(owners._OWNERS, OWNER_NAME, lambda: owner)
+    assert owners.registered_owners() == (OWNER_NAME,)
 
     def materialize(script_id):
         view = view_dir(script_id)

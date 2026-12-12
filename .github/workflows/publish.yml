@@ -13,8 +13,16 @@ jobs:
   build:
     name: 构建与校验
     runs-on: ubuntu-latest
+    outputs:
+      wheel_artifact_id: ${{ steps.distributions.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 发布标签必须来自 master
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/master
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
@@ -59,15 +67,16 @@ jobs:
       - name: 提示发布开关
         if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_ENABLED != 'true'
         run: echo "::notice::仓库变量 PUBLISH_ENABLED 不是 'true'，这次只构建不上传"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - id: distributions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: python-distributions
+          name: python-distributions-${{ github.run_attempt }}
           path: dist/*
           if-no-files-found: error
 
   publish:
     name: 发布到 PyPI
-    needs: build
+    needs: [build, mas-plugin-compliance]
     # 保险：仓库变量 PUBLISH_ENABLED 不是 'true' 时只构建不上传，推上去不会误发
     if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -75,25 +84,37 @@ jobs:
       name: pypi
       url: https://pypi.org/p/auto-mas-maafw-adapter
     permissions:
+      actions: read
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: 确认已核验的发布批次
+        env:
+          VERIFIED_ID: ${{ needs.mas-plugin-compliance.outputs.verified_artifact_id }}
+        run: '[[ "$VERIFIED_ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: python-distributions
+          artifact-ids: ${{ needs.mas-plugin-compliance.outputs.verified_artifact_id }}
+          github-token: ${{ github.token }}
           path: dist/
+      - name: 上传前复核受检目录中的所有文件
+        working-directory: dist
+        env:
+          VERIFIED_DIGEST: ${{ needs.mas-plugin-compliance.outputs.verified_digest }}
+        run: |
+          test -n "$VERIFIED_DIGEST"
+          test "$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" = "$VERIFIED_DIGEST"
       - name: 使用 Trusted Publishing 上传
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   mas-plugin-compliance:
     name: MAS 插件合规检查
     needs: build
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
-    uses: AUTO-MAS-Project/AUTO-MAS/.github/workflows/plugin-compliance-wheel-reusable.yml@793dc74b70c6f4cbe1f48af8c90f7b6086169100
+      actions: read
+    uses: AUTO-MAS-Project/AUTO-MAS-MaaFW/.github/workflows/check-wheels.yml@da1f683425fb06d2d5d716de2a443ace11e20e18
     with:
-      wheel_artifact_name: python-distributions
-      # 固定到已验证的开发规则快照；发行门禁继续独立。
-      host_sha: 1892e6cc0e6c11607f0517e7bec0b655a830b26b
-      enforcement: shadow
-      release_mode: false
+      wheel_artifact_id: ${{ needs.build.outputs.wheel_artifact_id }}
+      expected_wheels: 1
+      enforcement: ${{ github.event_name == 'pull_request' && 'shadow' || 'enforce-strict' }}

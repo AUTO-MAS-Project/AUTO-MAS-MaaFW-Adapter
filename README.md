@@ -10,6 +10,8 @@
 
 ## 依赖
 
+本版本精确依赖 `auto-mas-core==5.10.0b2.dev2`。仍依赖旧前缀 `/api/scripts/maafw/` 或专属 WebSocket 进度事件的客户端须先完成迁移。项目更新作业可以按托管查询状态，见[配套版本与验收范围](https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW/blob/main/docs/sdk-compatibility.md)。
+
 - 开发版按 [pyproject.toml](pyproject.toml) 中的 `auto-mas-core` 精确版本与宿主配套。插件使用集合信号获得复制来源，账号保存复用配置的 `model_validate()` 与 `update()`。
 - `auto-mas-maafw-interface`、`auto-mas-maafw-native` 和 `auto-mas-maafw-adapter-kit` 分别提供项目解析、原生库识别和专项共用逻辑。
 - Agent 环境、运行器和项目更新由三个独立插件提供。运行器和解析库需支持显式传入账号设备句柄，项目服务需支持导入后通知属主补齐账号的默认任务。
@@ -24,7 +26,7 @@
 - 复制托管时关闭目标的开发者模式。配置提交后，项目服务按来源载荷建立副本。删除提交后，项目服务清理属于该托管的视图并核对运行池。
 - 游戏字段按所选控制器约束目标类型（Adb 是模拟器，其余是客户端，无法判断时不收窄）；只有本轮选择 Win32 控制器时才能使用桌面分身。单托管使用宿主的分身清单，旧字段 Run.ExecutionSession 保留供迁移。
 - 停用前：有托管还没收尾时 `teardown_blockers` 给出原因，宿主拒绝停用、重载、卸载。
-- 管理器与外壳经 `services.SLOT` 现取服务，依赖清单见 [services.py](src/maafw_adapter/services.py)。插件启用时经 `maafw.project.v1.owner_register` 登记属主，提供 `maafw.owner.maafw_adapter.v1.<操作>` 下的配置读写、锁定和项目就绪回调。挂载失败和停用都会撤销订阅及登记。宿主退出时若已停止服务，项目插件负责清理登记。
+- 管理器与外壳经 `services.SLOT` 现取服务，依赖清单见 [services.py](src/maafw_adapter/services.py)。插件启用成功后由宿主发布属主服务，提供 `maafw.owner.maafw_adapter.v1.<操作>` 下的配置读写、锁定和项目就绪回调。挂载失败和停用都会撤销订阅及登记。宿主退出时若已停止服务，项目插件负责清理登记。
 - 运行环境自检和运行池选择走 Agent 环境服务。项目服务处理打开、更新、环境确认、预下载、修复和视图维护。运行服务按账号处理桌面游戏、设备配置、运行前设置与执行计划。服务实现由宿主按需解析，适配器只直接导入共用库。
 - 设备与停止：L2 把托管 handle 显式交给 L3；管理器逐账号解析未选择、`@parent` 或独立绑定，等待账号完整收尾后只释放本层申请的订阅。运行后更新等可选工作放在可取消的主流程，必要停止、保存与恢复归收尾。
 - 任务提示统一调用宿主任务基类的 `send_notice()`。通知任务基类和统计通知格式经 `auto_mas_core.host.core_notify_lifecycle`、`core_notify_formats_maafw` 取得。

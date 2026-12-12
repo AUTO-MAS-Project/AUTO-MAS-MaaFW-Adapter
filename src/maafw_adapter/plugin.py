@@ -32,7 +32,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from auto_mas_core import Config, ScriptAdapterPlugin, ScriptTypeDecl, TaskMode
-from auto_mas_core.host.utils import get_logger
 from fastapi import APIRouter
 from maafw_adapter_kit.config_signals import bind_config_signals, require_config_signals
 from maafw_adapter_kit.owner_entry import (
@@ -40,12 +39,6 @@ from maafw_adapter_kit.owner_entry import (
     OwnerServiceMixin,
     owner_provides,
     owner_service_prefix,
-)
-from maafw_adapter_kit.services import (
-    PROJECT_OWNER_REGISTER,
-    PROJECT_OWNER_UNREGISTER,
-    owner_register_request,
-    owner_unregister_request,
 )
 from pydantic import ValidationError
 
@@ -68,8 +61,6 @@ if _builtin is not None and _builtin.__module__.startswith("app."):
 require_config_signals()
 
 
-logger = get_logger("MFW 专项插件")
-
 OWNER_NAME = PLUGIN_ID
 #: 属主服务名前缀（``maafw.owner.maafw_adapter.v1``）
 OWNER_SERVICE = owner_service_prefix(OWNER_NAME)
@@ -91,7 +82,6 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
     }
     owner_entry = OWNER
     api_router = router
-    _owner_registered = False
     decl = ScriptTypeDecl(
         script_type=MaaFWConfig,
         user_type=MaaFWUserConfig,
@@ -139,16 +129,9 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
         MaaFWUserConfig.related_config = refs
 
     async def on_enable(self):
-        # 先绑槽：管理器、外壳从这里现取服务
+        # 只有启用成功后宿主才会发布 provides_services，失败时不会留下属主登记。
         SLOT.bind(self.services)
         try:
-            # 生命周期钩子里只试一次；登记不上（属主名冲突等）启用失败，同原来直接登记时
-            reply = await client("on_enable").call_once(
-                PROJECT_OWNER_REGISTER,
-                owner_register_request(OWNER_NAME, OWNER_SERVICE),
-            )
-            reply.expect_ok()
-            self._owner_registered = True
             self._disconnect_config_signals = bind_config_signals(
                 Config.ScriptConfig,
                 MaaFWConfig,
@@ -168,7 +151,7 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
         await self._release_bindings()
 
     async def on_teardown(self):
-        # 退出时宿主不再调用 on_disable，已密封的项目服务自行清理属主。
+        # 退出时宿主不再调用 on_disable，仍须解绑本实例的信号和服务槽。
         await self._release_bindings()
 
     async def _release_bindings(self):
@@ -178,21 +161,7 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
             if disconnect := getattr(self, "_disconnect_config_signals", None):
                 disconnect()
                 self._disconnect_config_signals = None
-            # 项目服务已经不在就不用注销（同原来 services.get 拿不到时跳过）
-            if (
-                self._owner_registered
-                and self.services.get(PROJECT_OWNER_UNREGISTER) is not None
-            ):
-                try:
-                    reply = await client("on_disable").call_once(
-                        PROJECT_OWNER_UNREGISTER, owner_unregister_request(OWNER_NAME)
-                    )
-                    if reply.failed:
-                        logger.warning(f"MFW 专项注销属主失败：{reply.message}")
-                except Exception as exc:  # noqa: BLE001 - 停用不因注销失败中断
-                    logger.warning(f"MFW 专项注销属主失败：{exc}")
         finally:
-            self._owner_registered = False
             SLOT.unbind()
 
     async def teardown_blockers(self) -> list[str]:

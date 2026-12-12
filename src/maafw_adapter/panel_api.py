@@ -274,7 +274,7 @@ async def _open_project(script: MaaFWConfig, source: Path | None = None):
                 await script.unlock(ticket)
 
     # 完成视图切换和配置写回后再解锁，即使编辑页已关闭。
-    return await wait_until_settled(run())
+    return await wait_until_settled(asyncio.ensure_future(run()))
 
 
 @router.post("/editor/script/{script_id}/environment")
