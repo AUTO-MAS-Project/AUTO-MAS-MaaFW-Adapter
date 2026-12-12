@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+from functools import partial
 
 from auto_mas_core import ConfigRestorePool, RestoreContext
-from auto_mas_core.host.utils_common_config.archive import OVERLAY_SIDECAR_NAME
+from auto_mas_core.host.utils_common_config import archive
+from auto_mas_core.services import run_in_worker
 from maafw_adapter_kit.backup_archive import (
     archive_mas_backup,
     build_native_preview,
@@ -35,7 +37,7 @@ def _user_overlay(ctx: RestoreContext) -> dict:
 
 async def _files(ctx: RestoreContext):
     return {
-        OVERLAY_SIDECAR_NAME: json.dumps(
+        archive.OVERLAY_SIDECAR_NAME: json.dumps(
             _user_overlay(ctx), ensure_ascii=False, indent=2
         )
     }
@@ -93,14 +95,11 @@ async def _restore_native(ctx: RestoreContext, timestamp: str):
     ).expect_ok()
     if reservation.skipped:
         raise ValueError(reservation.message)
-    work = asyncio.create_task(
-        asyncio.to_thread(restore_native_backup, ctx.script_id, root, timestamp)
-    )
     try:
-        await asyncio.shield(work)
-    except asyncio.CancelledError:
-        await asyncio.gather(work, return_exceptions=True)
-        raise
+        # 取消时也须等文件写入真正退出，再把预约交还项目服务。
+        await run_in_worker(
+            partial(restore_native_backup, ctx.script_id, root, timestamp)
+        )
     finally:
         (
             await service.call(

@@ -25,8 +25,7 @@
 ``UserData`` 改名 ``users``（旧文档在 ``normalize_payload`` 里改名）。类名不能改：
 项目更新按 ``type(config).__name__`` 推出托管种类。
 
-保存账号前的任务快照整理（全局选项双写、密码加密）在插件的 ``prepare_user_update`` 钩子里做
-（``plugin.py``），宿主 ``Config.update_user`` 在写入前调它，这里不再覆盖 ``update()``。
+账号配置覆写 ``update()``，在提交任务快照前完成全局选项双写和密码加密。
 """
 
 from __future__ import annotations
@@ -36,9 +35,14 @@ import warnings
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path as NativePath
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, Literal, Self
 
-from auto_mas_core import ScriptEntry, UserEntry
+from auto_mas_core import (
+    DesktopSessionRunFields,
+    ScriptEntry,
+    UserEntry,
+    config_manager,
+)
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
@@ -64,12 +68,12 @@ from auto_mas_core.host.models_config_shared import (
     AccountRunFields,
     AccountRunStatusFields,
     AccountScriptHookFields,
-    _tag_last_status,
-    _tag_notes,
-    _tag_proxy,
-    _tag_remained_days,
     local_timezone,
     none_as,
+    tag_last_status,
+    tag_notes,
+    tag_proxy,
+    tag_remained_days,
 )
 from pydantic import Field
 
@@ -160,7 +164,7 @@ class MaaFWUserConfig(UserEntry):
         # 新队列的 keepUnchecked 标记随 JSON 原样保存；无标记的旧 false 实例仍隐藏。
         TaskSnapshot: JsonDictString = Field(
             default_factory=lambda: "{ }",
-            description="当前账号的任务快照，结构为 taskOrder/taskChecked/taskOptions/globalOptions， 可选 taskLabels（用户给某一份实例起的显示名，只影响界面显示）， 可选 taskSchedules（``{实例 id: {weekdays: [1..7]}}``，ISO 星期 1=周一，升序去重；只在本机今天的星期在其中时运行这一份，开跑建计划时判一次；七天全选即不限制、不写这一项，空表或非法值按不限制处理）； 除 globalOptions 外各键都是任务实例 id，同一个任务可以重复入队（见 MaaFWTaskSnapshot）； globalOptions 是全局选项的值，每个账号一份、所有任务共用。 默认的空快照在创建账号、读取账号与运行前按项目默认（预设或默认勾选）补成实打实的队列， 见 app/task/MaaFW/tools/embedded/default_snapshot.py",
+            description="当前账号的任务快照，结构为 taskOrder/taskChecked/taskOptions/globalOptions， 可选 taskLabels（用户给某一份实例起的显示名，只影响界面显示）， 可选 taskSchedules（``{实例 id: {weekdays: [1..7]}}``，ISO 星期 1=周一，升序去重；只在本机今天的星期在其中时运行这一份，开跑建计划时判一次；七天全选即不限制、不写这一项，空表或非法值按不限制处理）； 除 globalOptions 外各键都是任务实例 id，同一个任务可以重复入队（见 MaaFWTaskSnapshot）； globalOptions 是全局选项的值，每个账号一份、所有任务共用。 空快照在账号新增、旧配置加载、项目就绪或运行前按项目预设或默认勾选的任务补齐。",
         )
 
     Task: TaskFields = Field(default_factory=TaskFields)
@@ -172,13 +176,13 @@ class MaaFWUserConfig(UserEntry):
         last_status = self.Data.LastProxyStatus
         tags.append(
             {
-                "text": f"上次：{_tag_last_status(last_status)}",
+                "text": f"上次：{tag_last_status(last_status)}",
                 "color": "red" if last_status == "失败" else "green",
             }
         )
-        tags.append(_tag_proxy(self, "任务"))
-        tags.append(_tag_remained_days(self))
-        tags.append(_tag_notes(self))
+        tags.append(tag_proxy(self, "任务"))
+        tags.append(tag_remained_days(self))
+        tags.append(tag_notes(self))
         return json.dumps(tags, ensure_ascii=False)
 
     @virtual_field("Info.Tag")
@@ -205,6 +209,46 @@ class MaaFWUserConfig(UserEntry):
     def plugin_enabled(self):
         """向宿主提供已有账号启用状态。"""
         return self.Info.Status
+
+    async def update(self, other: Self, *, check_visibility: bool = True) -> None:
+        """整理并加密明确提交的任务快照，再原子写回账号配置。"""
+        if not check_visibility or "TaskSnapshot" not in other.Task.model_fields_set:
+            async with config_manager.transaction():
+                await super().update(other, check_visibility=check_visibility)
+            return
+
+        from maafw_adapter_kit.user_update import (
+            prepare_user_update as prepare_snapshot,
+        )
+
+        users = self.parent
+        script = users.parent if users is not None else None
+        if not isinstance(script, MaaFWConfig):
+            raise ValueError("找不到账号所属托管")
+        old_snapshot = self.Task.TaskSnapshot
+        source = (
+            script.Info.Path,
+            script.Embedded.ImportedAt,
+            script.Info.Controller,
+            script.Info.Resource,
+        )
+        snapshot = await prepare_snapshot(script, snapshot=other.Task.TaskSnapshot)
+        async with config_manager.transaction():
+            if (
+                self.deleted
+                or script.deleted
+                or self.Task.TaskSnapshot != old_snapshot
+                or source
+                != (
+                    script.Info.Path,
+                    script.Embedded.ImportedAt,
+                    script.Info.Controller,
+                    script.Info.Resource,
+                )
+            ):
+                raise ValueError("项目或账号任务已变化，请刷新后重试")
+            other.Task.TaskSnapshot = snapshot
+            await super().update(other, check_visibility=check_visibility)
 
 
 class MaaFWConfig(ScriptEntry):
@@ -380,11 +424,7 @@ class MaaFWConfig(ScriptEntry):
 
     Info: InfoFields = Field(default_factory=InfoFields)
 
-    class RunFields(ConfigGroup):
-        ExecutionSession: Literal["main", "desktop"] = Field(
-            default="main", description="单独启动托管时使用的 Windows 会话"
-        )
-
+    class RunFields(DesktopSessionRunFields):
         DailyOnceTasks: JsonListString = Field(
             default_factory=lambda: "[ ]",
             description="每天正常完成一次后，当天剩余时间跳过的 MaaFW 任务名列表",

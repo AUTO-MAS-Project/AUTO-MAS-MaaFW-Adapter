@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PluginPanelContext } from '@auto-mas/host'
+import { selectPopup } from '../../shared/popup'
 import { useOperationFeedback } from '../../shared/operationFeedback'
 import { panelTranslator } from '../../shared/translatePanel'
 import { requireSaved } from '../../shared/requireSaved'
@@ -9,12 +10,12 @@ import { SectionCard } from '@auto-mas/ui'
 import ConfigField from './ConfigField.vue'
 import {
   buildPeriodTaskOptions,
-  parseTaskNameList,
+  periodTaskUpdate,
   PERIOD_KEYS,
-  stringifyTaskNameList,
+  visiblePeriodTasks,
   type PeriodKey,
 } from './periodTasks'
-import { parseTaskLimitOverrides, stringifyTaskLimitOverrides } from './taskTimeLimits'
+import { parseTaskLimitOverrides, taskLimitChanges } from './taskTimeLimits'
 import type { MaaFWInterfacePreviewData } from '../../shared/types'
 
 const props = defineProps<{
@@ -26,6 +27,8 @@ const { run, disabled, working } = useOperationFeedback()
 const t = panelTranslator(panel)
 
 const taskOptions = computed(() => buildPeriodTaskOptions(props.preview?.tasks ?? []))
+const taskNames = computed(() => new Set(taskOptions.value.map(option => option.value)))
+const taskEditingDisabled = computed(() => disabled.value || !taskNames.value.size)
 const limits = computed(() => parseTaskLimitOverrides(panel.values.value.Run?.['TaskTimeLimitOverrides']))
 const overrideCount = computed(() => Object.keys(limits.value).length)
 const defaultMinutes = computed(() => Number(panel.values.value.Run?.['TaskTimeLimit'] ?? 0))
@@ -33,8 +36,8 @@ const loopGuard = computed(() => Boolean(panel.values.value.Run?.['LoopGuard']))
 
 const limitModalOpen = ref(false)
 const limitSearch = ref('')
-const draftLimits = reactive<Record<string, number | null>>({})
-const loopGuardDraft = ref(true)
+const draftLimits = reactive(new Map<string, number | null>())
+const loopGuardDraft = ref<boolean>()
 
 const limitSummary = computed(() =>
   overrideCount.value > 0
@@ -50,60 +53,56 @@ const filteredTaskOptions = computed(() => {
   )
 })
 
-const anyDraftChanged = computed(() =>
-  taskOptions.value.some(item => typeof draftLimits[item.value] === 'number')
-)
+function draftMinutes(name: string) {
+  if (draftLimits.has(name)) return draftLimits.get(name) ?? null
+  return Object.hasOwn(limits.value, name) ? limits.value[name] : null
+}
+
+const hasOverrides = computed(() => taskOptions.value.some(item => draftMinutes(item.value) !== null))
 
 watch(limitModalOpen, open => {
   if (!open) return
   limitSearch.value = ''
-  for (const key of Object.keys(draftLimits)) delete draftLimits[key]
-  for (const item of taskOptions.value) {
-    draftLimits[item.value] = item.value in limits.value ? limits.value[item.value] : null
-  }
-  loopGuardDraft.value = loopGuard.value
+  draftLimits.clear()
+  loopGuardDraft.value = undefined
 })
 
 function periodValues(field: PeriodKey) {
-  return parseTaskNameList(panel.values.value['Run']?.[field])
+  return visiblePeriodTasks(panel.values.value.Run?.[field], taskNames.value)
 }
 
 function updatePeriod(field: PeriodKey, selected: unknown) {
-  const values = Array.isArray(selected) ? selected.map(String) : []
-  const known = new Set(taskOptions.value.map(option => option.value))
-  const hidden = parseTaskNameList(panel.values.value['Run']?.[field]).filter(name => !known.has(name))
+  const value = periodTaskUpdate(
+    panel.values.value.Run?.[field], selected, taskNames.value, disabled.value
+  )
+  if (value === null) return
   return run(async () =>
-    requireSaved(await panel.saveConfig([{ group: 'Run', field, value: stringifyTaskNameList([...values, ...hidden]) }], 'commit'))
+    requireSaved(await panel.saveConfig([{ group: 'Run', field, value }], 'commit'))
   )
 }
 
 function setDraftMinutes(name: string, value: number | string | null) {
-  draftLimits[name] = value === null || value === '' ? null : Number(value)
+  if (taskEditingDisabled.value || !taskNames.value.has(name)) return
+  draftLimits.set(name, value === null || value === '' ? null : Number(value))
 }
 
 function resetAllDrafts() {
-  for (const item of taskOptions.value) draftLimits[item.value] = null
+  if (taskEditingDisabled.value) return
+  for (const name of taskNames.value) draftLimits.set(name, null)
 }
 
 function saveLimitModal() {
+  if (taskEditingDisabled.value) return
+  const changes = taskLimitChanges(
+    limits.value,
+    draftLimits,
+    taskNames.value,
+    loopGuard.value,
+    loopGuardDraft.value,
+    disabled.value
+  )
   return run(async () => {
-    const next: Record<string, number> = {}
-    for (const [name, value] of Object.entries(draftLimits)) {
-      if (typeof value === 'number' && !Number.isNaN(value) && value >= 0) {
-        next[name] = Math.trunc(value)
-      }
-    }
-    const changes: Array<{ group: string; field: string; value: string | boolean }> = [
-      {
-        group: 'Run',
-        field: 'TaskTimeLimitOverrides',
-        value: stringifyTaskLimitOverrides(next),
-      },
-    ]
-    if (loopGuardDraft.value !== loopGuard.value) {
-      changes.push({ group: 'Run', field: 'LoopGuard', value: loopGuardDraft.value })
-    }
-    requireSaved(await panel.saveConfig(changes, 'commit'))
+    if (changes.length) requireSaved(await panel.saveConfig(changes, 'commit'))
     limitModalOpen.value = false
   })
 }
@@ -132,11 +131,12 @@ function saveLimitModal() {
             <span class="maafw-form-label">{{ t(field) }}</span>
           </template>
           <a-select
+            v-bind="selectPopup"
             :value="periodValues(field)"
             mode="multiple"
             size="large"
             :options="taskOptions"
-            :disabled="disabled || !taskOptions.length"
+            :disabled="taskEditingDisabled"
             option-filter-prop="label"
             show-search
             max-tag-count="responsive"
@@ -162,7 +162,7 @@ function saveLimitModal() {
             <a-button
               size="large"
               class="maafw-path-btn"
-              :disabled="disabled || !taskOptions.length"
+              :disabled="taskEditingDisabled"
               @click="limitModalOpen = true"
             >
               <template #icon><SettingOutlined /></template>
@@ -176,15 +176,21 @@ function saveLimitModal() {
 
   <a-modal
     v-model:open="limitModalOpen"
+    wrap-class-name="mas-plugin-maafw_adapter"
     :title="t('taskLimits')"
     :width="560"
     :confirm-loading="working"
+    :ok-button-props="{ disabled: taskEditingDisabled }"
     @ok="saveLimitModal"
   >
     <div class="maafw-limit-modal">
       <div class="maafw-limit-row maafw-loop-guard-row">
         <span class="maafw-limit-name">{{ t('LoopGuard') }}</span>
-        <a-switch v-model:checked="loopGuardDraft" :disabled="disabled" />
+        <a-switch
+          :checked="loopGuardDraft ?? loopGuard"
+          :disabled="taskEditingDisabled"
+          @update:checked="(checked: boolean) => { if (!taskEditingDisabled) loopGuardDraft = checked }"
+        />
       </div>
 
       <div class="maafw-limit-toolbar">
@@ -196,7 +202,7 @@ function saveLimitModal() {
         <a-button
           type="link"
           size="small"
-          :disabled="!anyDraftChanged || disabled"
+          :disabled="!hasOverrides || taskEditingDisabled"
           @click="resetAllDrafts"
         >
           {{ t('reset') }}
@@ -208,22 +214,25 @@ function saveLimitModal() {
           v-for="item in filteredTaskOptions"
           :key="item.value"
           class="maafw-limit-row"
-          :class="{ 'maafw-limit-row--changed': typeof draftLimits[item.value] === 'number' }"
+          :class="{ 'maafw-limit-row--changed': draftMinutes(item.value) !== null }"
         >
           <span class="maafw-limit-name" :title="item.label">{{ item.label }}</span>
-          <a
-            v-if="typeof draftLimits[item.value] === 'number'"
+          <a-button
+            v-if="draftMinutes(item.value) !== null"
+            type="link"
+            size="small"
+            :disabled="taskEditingDisabled"
             class="maafw-limit-reset"
-            @click="draftLimits[item.value] = null"
+            @click="setDraftMinutes(item.value, null)"
           >
             {{ t('reset') }}
-          </a>
+          </a-button>
           <a-input-number
-            :value="draftLimits[item.value] ?? null"
+            :value="draftMinutes(item.value)"
             :min="0"
             :max="9999"
             :precision="0"
-            :disabled="disabled"
+            :disabled="taskEditingDisabled"
             :placeholder="String(defaultMinutes)"
             style="width: 112px; flex: none"
             @update:value="(val: number | string | null) => setDraftMinutes(item.value, val)"

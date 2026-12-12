@@ -1,6 +1,7 @@
 <template>
   <AppModal
     v-model:open="openModel"
+    wrap-class-name="mas-plugin-maafw_adapter"
     :title="t('queueTemplate')"
     footer="none"
     :width="720"
@@ -46,7 +47,7 @@
             >
               {{ t('queueTemplateApply') }}
             </a-button>
-            <a-dropdown :trigger="['click']">
+            <a-dropdown v-bind="dropdownPopup" :trigger="['click']">
               <a-button :disabled="disabled" :aria-label="t('more')">
                 <template #icon>
                   <EllipsisOutlined />
@@ -102,6 +103,7 @@
   <!-- 存为模板 / 重命名共用一个小弹窗：同一套名称校验，不覆盖同名 -->
   <AppModal
     v-model:open="nameDialogOpen"
+    wrap-class-name="mas-plugin-maafw_adapter"
     size="sm"
     layer="nested"
     :title="nameDialogMode === 'save' ? t('queueTemplateSaveTitle') : t('queueTemplateRename')"
@@ -130,6 +132,7 @@
 </template>
 
 <script setup lang="ts">
+import { dropdownPopup } from '../../shared/popup'
 import { useOperationFeedback } from '../../shared/operationFeedback'
 import { panelTranslator } from '../../shared/translatePanel'
 import { queuePanelKey } from './queuePanel'

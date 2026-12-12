@@ -20,8 +20,8 @@
 
 """注册通用 MFW 的托管、账号、执行外壳、属主服务和外壳配置导入端点。
 
-托管生命周期钩子（保存前、读取前、新建账号、复制托管、删除托管）接宿主原来给内置 MFW 的
-配置回调；声明里的 ``game_kind`` / ``desktop_session`` 按托管当前配置判定游戏类型和桌面分身。
+项目视图和默认任务快照通过配置集合及字段信号维护；游戏字段约束目标类型，
+``desktop_session_check`` 按托管当前配置判定桌面分身能力。
 
 规则 L：本包任何位置（含函数体内）都不导入别的插件包（三块服务插件、M9A、MSS）；要它们做的
 事一律经服务调（``services.client``）。专项共用库 ``maafw_adapter_kit`` 与两块库不是插件。
@@ -34,6 +34,7 @@ from typing import Any
 from auto_mas_core import Config, ScriptAdapterPlugin, ScriptTypeDecl, TaskMode
 from auto_mas_core.host.utils import get_logger
 from fastapi import APIRouter
+from maafw_adapter_kit.config_signals import bind_config_signals, require_config_signals
 from maafw_adapter_kit.owner_entry import (
     ConfigOwner,
     OwnerServiceMixin,
@@ -51,7 +52,7 @@ from pydantic import ValidationError
 from . import expander as _expander
 from . import lifecycle
 from .api import MaaFWProjectDetectIn, _detect_project
-from .api import router as legacy_router
+from .api import router as project_router
 from .config import MaaFWConfig, MaaFWUserConfig
 from .expander import MaaFWExpander, prefetch_check
 from .panel_api import router as panel_router
@@ -63,32 +64,22 @@ _builtin = Config.ScriptConfig.entry_types.get("MaaFWConfig")
 if _builtin is not None and _builtin.__module__.startswith("app."):
     raise ImportError("当前 AUTO-MAS 仍内置 MFW / M9A / MSS，请换到让位分支")
 
-# SDK 发行号带不带这几个出口都是 5.9.0b1，依赖下限区分不开，只能在这里查。没有钩子的宿主上
-# 加载会让账号快照里的密码明文落盘、新账号没有默认队列，所以直接拒载。
-if not (
-    hasattr(ScriptAdapterPlugin, "on_script_cloned")
-    and hasattr(ScriptAdapterPlugin, "teardown_blockers")
-    and "game_kind" in ScriptTypeDecl.__dataclass_fields__
-    and "desktop_session" in ScriptTypeDecl.__dataclass_fields__
-):
-    raise ImportError(
-        "当前 AUTO-MAS 的插件 SDK 没有托管生命周期钩子，请先升级 AUTO-MAS"
-    )
+# 防止旧宿主上跳过配置迁移和项目复制所需的信号。
+require_config_signals()
+
 
 logger = get_logger("MFW 专项插件")
 
 OWNER_NAME = PLUGIN_ID
-#: 属主服务名前缀（``maafw.owner.maafw_adapter.v1``），8 个操作挂在它下面
+#: 属主服务名前缀（``maafw.owner.maafw_adapter.v1``）
 OWNER_SERVICE = owner_service_prefix(OWNER_NAME)
 
 #: 本插件名下托管的属主：项目服务经属主服务现取，按确切类型认领 ``MaaFWConfig``
 OWNER = ConfigOwner(OWNER_NAME, lambda: MaaFWConfig)
 
-router = APIRouter()
-router.include_router(legacy_router)
-router.include_router(
-    panel_router, prefix=f"/api/plugin/{PLUGIN_ID}", include_in_schema=False
-)
+router = APIRouter(prefix=f"/api/plugin/{PLUGIN_ID}")
+router.include_router(project_router)
+router.include_router(panel_router, include_in_schema=False)
 
 
 class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
@@ -100,6 +91,7 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
     }
     owner_entry = OWNER
     api_router = router
+    _owner_registered = False
     decl = ScriptTypeDecl(
         script_type=MaaFWConfig,
         user_type=MaaFWUserConfig,
@@ -107,11 +99,9 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
         plan_type=None,
         supported_modes=(TaskMode.AUTO_PROXY,),
         prefetch_check=prefetch_check,
-        game_kinds=("emulator", "client"),
         supports_mod_avd=True,
         activity_game=None,
-        game_kind=lifecycle.expected_game_kind,
-        desktop_session=lifecycle.supports_desktop_session,
+        desktop_session_check=lifecycle.desktop_session_check,
         first_account_mode="wizard",
         restore_pools=RESTORE_POOLS,
     )
@@ -158,14 +148,41 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
                 owner_register_request(OWNER_NAME, OWNER_SERVICE),
             )
             reply.expect_ok()
+            self._owner_registered = True
+            self._disconnect_config_signals = bind_config_signals(
+                Config.ScriptConfig,
+                MaaFWConfig,
+                MaaFWUserConfig,
+                owner=OWNER_NAME,
+                client=client,
+            )
         except BaseException:
-            SLOT.unbind()
+            await self._release_bindings()
             raise
 
     async def on_disable(self):
+        await self._release_bindings()
+
+    async def on_fail_cleanup(self, during, lifecycle_context, exc):
+        # on_enable 成功后，宿主仍可能在登记类型或挂载路由时失败。
+        await self._release_bindings()
+
+    async def on_teardown(self):
+        # 退出时宿主不再调用 on_disable，已密封的项目服务自行清理属主。
+        await self._release_bindings()
+
+    async def _release_bindings(self):
+        if not SLOT.bound or SLOT.resolver() is not self.services:
+            return
         try:
+            if disconnect := getattr(self, "_disconnect_config_signals", None):
+                disconnect()
+                self._disconnect_config_signals = None
             # 项目服务已经不在就不用注销（同原来 services.get 拿不到时跳过）
-            if self.services.get(PROJECT_OWNER_UNREGISTER) is not None:
+            if (
+                self._owner_registered
+                and self.services.get(PROJECT_OWNER_UNREGISTER) is not None
+            ):
                 try:
                     reply = await client("on_disable").call_once(
                         PROJECT_OWNER_UNREGISTER, owner_unregister_request(OWNER_NAME)
@@ -175,40 +192,10 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
                 except Exception as exc:  # noqa: BLE001 - 停用不因注销失败中断
                     logger.warning(f"MFW 专项注销属主失败：{exc}")
         finally:
+            self._owner_registered = False
             SLOT.unbind()
 
     async def teardown_blockers(self) -> list[str]:
         """有托管还在跑（管理器还没收尾）时拒绝停用、重载、卸载。"""
         running = _expander.active_run_count()
         return [f"有 {running} 个 MFW 托管正在运行"] if running else []
-
-    # ── 托管生命周期钩子（宿主经本插件的调用门调用） ──
-
-    async def prepare_user_update(
-        self, script: Any, user: Any, data: dict[str, Any]
-    ) -> None:
-        """保存账号前：全局选项双写到各任务，再加密任务快照里按 interface 认出的密码。"""
-        from maafw_adapter_kit.user_update import prepare_user_update
-
-        await prepare_user_update(script, user, data=data)
-        return None
-
-    async def prepare_user_read(self, script: Any, user_ids: list[str] | None) -> None:
-        """读账号前：任务队列为空的账号按项目默认（预设或默认勾选）补成实打实的队列。"""
-        from maafw_adapter_kit.default_snapshot import prepare_user_read
-
-        await prepare_user_read(script, user_ids=user_ids)
-
-    async def on_user_added(self, script: Any, user: Any) -> None:
-        """新账号：同读取前，项目已导入时当场写进默认队列，没导入时留到读取、运行前再补。"""
-        from maafw_adapter_kit.default_snapshot import prepare_user_read
-
-        await prepare_user_read(script, user_ids=[str(user.uid)])
-
-    async def on_script_cloned(self, source: Any, target: Any) -> None:
-        """复制托管：关掉开发者模式，新托管带上来源的项目副本（视图记本插件为属主）。"""
-        await lifecycle.clone_script(source, target, owner=OWNER_NAME)
-
-    async def on_script_removed(self, script_id: str) -> None:
-        """删除托管：当场删掉它的项目副本，再起一次运行池对账。"""
-        await lifecycle.remove_script(script_id, owner=OWNER_NAME)

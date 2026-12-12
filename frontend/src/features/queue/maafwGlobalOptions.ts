@@ -27,6 +27,28 @@ const PRETASK_TASK_ENTRY = 'MXU_PRETASK'
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
+// shell/apply 已保存账号，但返回的快照会把密码值置空。下一次编辑会整份写回快照，
+// 因此只保留后端确认仍有值的本账号全局字段，不能还原已清空的字段或被覆盖的任务密码。
+export function restoreMaaFWShellGlobalInputs(
+  imported: OptionValues | undefined,
+  previous: OptionValues | undefined,
+  masked: Record<string, string[]> = {}
+): OptionValues | undefined {
+  if (!imported || !previous) return imported
+  const result = { ...imported }
+  for (const [option, fields] of Object.entries(masked)) {
+    const saved = imported[option]
+    const before = previous[option]
+    if (!isRecord(saved) || !isRecord(before)) continue
+    const restored = { ...saved }
+    for (const field of fields) {
+      if (saved[field] === '' && typeof before[field] === 'string') restored[field] = before[field]
+    }
+    result[option] = restored
+  }
+  return result
+}
+
 const optionMapOf = (preview: GlobalOptionPreview | null | undefined) =>
   new Map((preview?.options || []).map(option => [option.name, option]))
 

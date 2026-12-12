@@ -17,8 +17,8 @@
 """外壳配置导入的 3 个端点与端点专用模型（从宿主 ``app/task/MaaFW/api.py`` 原样搬来），
 外加通用脚本「转为 MFW」提示用的项目检查端点。
 
-端点函数名、路径、docstring、``response_model`` 不改：operation id 由函数名和路径生成，
-MCP 白名单靠它。端点实现 ``shell_api`` 只在端点函数体内导入。
+路由统一挂在插件命名空间，显式保留原来的操作 ID，以便 MCP 客户端继续调用。
+端点实现 ``shell_api`` 只在端点函数体内导入。
 """
 
 from typing import (
@@ -80,9 +80,8 @@ class MaaFWShellInstanceImportOut(OutBase):
 class MaaFWShellInstanceApplyData(BaseModel):
     """覆盖到已有账号的结果：除了逐项成败与跳过项，还带实际写进账号配置的任务快照。
 
-    界面直接拿它刷新本地状态，不用再回头拉一次账号配置——那样会把用户还没保存的其它改动
-    一起冲掉。快照与 ``info`` 都是写入漏斗处理之后的样子（特调整理、密码加密），与读账号配置
-    拿到的一致。
+    界面按快照刷新队列，保留其它未保存的改动。口令与密文以空串替代，面板根据
+    ``maskedGlobalInputs`` 保留当前账号原有的全局密码。
     """
 
     result: Optional[MaaFWShellInstanceImportItem] = Field(
@@ -91,11 +90,15 @@ class MaaFWShellInstanceApplyData(BaseModel):
     )
     snapshot: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="实际写进账号配置的任务快照；失败时为空",
+        description="账号提交后的任务快照，已清空密码与密文；失败时为空",
+    )
+    maskedGlobalInputs: Dict[str, List[str]] = Field(
+        default_factory=dict,
+        description="全局选项名及其中被隐藏的非空字段名",
     )
     info: Dict[str, Any] = Field(
         default_factory=dict,
-        description="写入时特调一并改掉的账号信息字段（如 M9A 把切换账号收进 Account）；没有为空",
+        description="保留旧响应字段，默认留空，不回传账号信息",
     )
 
 
@@ -130,13 +133,12 @@ class MaaFWProjectDetectOut(OutBase):
     )
 
 
-# 端点按宿主原来的样子挂在 ``/api/scripts`` 下、带同样的标签：宿主是把这组路由
-# include 进 ``APIRouter(prefix="/api/scripts", tags=["脚本管理"])`` 的。
-_routes = APIRouter()
+router = APIRouter(tags=["脚本管理"])
 
 
-@_routes.post(
+@router.post(
     "/maafw/shell-instances",
+    operation_id="list_maafw_shell_instances_api_scripts_maafw_shell_instances_post",
     tags=["MaaFW"],
     summary="列出项目目录里外壳（MFAAvalonia / MXU / MFW-PyQt6）保存的配置实例",
     response_model=MaaFWShellInstancesOut,
@@ -156,8 +158,9 @@ async def list_maafw_shell_instances(
     return MaaFWShellInstancesOut(**reply.out_fields())
 
 
-@_routes.post(
+@router.post(
     "/maafw/shell-instances/import",
+    operation_id="import_maafw_shell_instances_api_scripts_maafw_shell_instances_import_post",
     tags=["MaaFW"],
     summary="把选中的外壳配置实例导入成用户",
     response_model=MaaFWShellInstanceImportOut,
@@ -180,8 +183,9 @@ async def import_maafw_shell_instances(
     return MaaFWShellInstanceImportOut(**reply.out_fields())
 
 
-@_routes.post(
+@router.post(
     "/maafw/shell-instances/apply",
+    operation_id="apply_maafw_shell_instance_api_scripts_maafw_shell_instances_apply_post",
     tags=["MaaFW"],
     summary="把一份外壳配置的任务队列覆盖到已有账号",
     response_model=MaaFWShellInstanceApplyOut,
@@ -239,8 +243,9 @@ def _detect_project(path: str) -> MaaFWProjectDetectData:
     )
 
 
-@_routes.post(
+@router.post(
     "/maafw/project/detect",
+    operation_id="detect_maafw_project_api_scripts_maafw_project_detect_post",
     tags=["MaaFW"],
     summary="检查一个目录能不能作为 MFW 项目导入",
     response_model=MaaFWProjectDetectOut,
@@ -257,8 +262,5 @@ async def detect_maafw_project(
     data = await asyncio.to_thread(_detect_project, payload.path)
     return MaaFWProjectDetectOut(data=data)
 
-
-router = APIRouter()
-router.include_router(_routes, prefix="/api/scripts", tags=["脚本管理"])
 
 __all__ = ["router"]

@@ -1,5 +1,6 @@
 """验证通用 MaaFW 的编辑块、原生前端产物挂载和 wheel 分发。"""
 
+import json
 from pathlib import Path
 from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
@@ -18,9 +19,15 @@ from app.plugin.http import HttpRegistry
 from app.plugin.types import PluginState
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from maafw_adapter_kit.services import PROJECT_MANAGED_FIND, PROJECT_VIEW_ENSURE, Reply
+from maafw_adapter_kit.snapshot_privacy import (
+    masked_global_inputs,
+    public_queue_snapshot,
+)
+from maafw_native.layout import view_dir
 
 import maafw_adapter
-from maafw_adapter import panel_api
+from maafw_adapter import panel_api, shell_api
 from maafw_adapter.config import MaaFWConfig
 from maafw_adapter.plugin import Plugin as Adapter
 
@@ -30,10 +37,11 @@ PACKAGE = Path(maafw_adapter.__file__).resolve().parent
 LOCALES = ("zh-CN", "en-US", "ja-JP")
 
 
-async def mount_frontend(monkeypatch):
-    scripts = ConfigCollection.build([MaaFWConfig])
+async def mount_frontend(monkeypatch, *, script_payload=None):
+    scripts = ConfigCollection.build([MaaFWConfig], payload=script_payload)
     registry = PluginRegistryCollection.build()
-    await scripts.activate()
+    if script_payload is None:
+        await scripts.activate()
     await registry.activate()
     record_id = registry.add(
         PluginRecord,
@@ -109,6 +117,114 @@ async def test_built_panels_served_for_native_mount(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_shell_apply_returns_committed_queue_without_secrets(
+    monkeypatch, tmp_path
+):
+    """账号保存时双写全局选项，响应跟随实际快照，但不带账号密码及残留密文。"""
+    monkeypatch.chdir(tmp_path)
+    app, _ = await mount_frontend(monkeypatch)
+    script_uid, _ = await Config.add_script("MaaFW")
+    script_id = str(script_uid)
+    root = view_dir(script_id)
+    instances = root / "config" / "instances"
+    instances.mkdir(parents=True)
+    (root / "interface.json").write_text(
+        json.dumps(
+            {
+                "interface_version": 2,
+                "name": "TestProject",
+                "task": [{"name": "Daily", "entry": "Daily"}],
+                "global_option": ["Login"],
+                "option": {
+                    "Login": {
+                        "type": "input",
+                        "inputs": [
+                            {"name": "server"},
+                            {"name": "password", "password": True},
+                            {"name": "legacy"},
+                        ],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (instances / "daily.json").write_text(
+        json.dumps(
+            {
+                "InstanceName": "Morning",
+                "TaskItems": [{"name": "Daily", "default_check": True}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    login = {
+        "server": "A",
+        "password": "mas-dpapi:test-secret",
+        "legacy": "mas-dpapi:old-secret",
+    }
+    original = json.dumps({"globalOptions": {"Login": login}})
+    user_uid, user = await Config.add_user(
+        script_id, payload={"Task": {"TaskSnapshot": original}}
+    )
+
+    class ProjectService:
+        async def call(self, operation, request):
+            assert operation == PROJECT_MANAGED_FIND
+            return Reply(ok=True)
+
+        async def run(self, operation, request):
+            assert operation == PROJECT_VIEW_ENSURE
+            return Reply(ok=True, data={"root": str(root)})
+
+    monkeypatch.setattr(shell_api, "client", lambda _: ProjectService())
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            f"/api/plugin/{NAME}/maafw/shell-instances/apply",
+            json={
+                "scriptId": script_id,
+                "userId": str(user_uid),
+                "instanceId": "mfaa:daily",
+                "path": str(root),
+            },
+        )
+    assert response.status_code == response.json()["code"] == 200, response.text
+    data = response.json()["data"]
+    assert data["result"]["success"]
+    stored = json.loads(user.Task.TaskSnapshot)
+    assert data["result"]["importedTaskCount"] == len(stored["taskOrder"]) == 1
+    assert (
+        stored["globalOptions"]["Login"]
+        == stored["taskOptions"]["Daily"]["Login"]
+        == login
+    )
+    public = {"server": "A", "password": "", "legacy": ""}
+    assert data["snapshot"]["taskOptions"]["Daily"]["Login"] == public
+    assert data["snapshot"]["globalOptions"]["Login"] == public
+    assert "mas-dpapi:" not in response.text
+    assert sorted(data["maskedGlobalInputs"]["Login"]) == ["legacy", "password"]
+    assert data["info"] == {}
+
+
+def test_queue_snapshot_hides_legacy_plaintext_and_omits_empty_passwords():
+    fields = {"Login": frozenset({"password", "empty"})}
+    login = {"password": "old-plaintext", "empty": "", "server": "A"}
+    snapshot = {
+        "taskOptions": {"Daily": {"Login": login}},
+        "globalOptions": {"Login": login},
+    }
+    visible = public_queue_snapshot(snapshot, fields, include_globals=True)
+    assert "old-plaintext" not in json.dumps(visible)
+    assert masked_global_inputs(snapshot, visible) == {"Login": ["password"]}
+    shared = public_queue_snapshot(snapshot, fields)
+    assert "globalOptions" not in shared
+    assert shared["taskOptions"] == visible["taskOptions"]
+    assert login["password"] == "old-plaintext"
+
+
+@pytest.mark.asyncio
 async def test_editor_blocks_and_scoped_routes(monkeypatch):
     app, frontend = await mount_frontend(monkeypatch)
     script_uid, script = await Config.add_script("MaaFW")
@@ -173,8 +289,29 @@ async def test_editor_blocks_and_scoped_routes(monkeypatch):
         headers["X-Plugin-Ui-Activation"] = "stale"
         assert (await client.get(user_url, headers=headers)).status_code == 409
         assert (
-            await client.post("/api/scripts/maafw/shell-instances", json={})
+            await client.post(f"/api/plugin/{NAME}/maafw/shell-instances", json={})
         ).status_code == 422
+
+
+def test_shell_tools_keep_their_public_mcp_ids():
+    app = FastAPI()
+    app.include_router(Adapter.api_router)
+    paths = app.openapi()["paths"]
+    prefix = f"/api/plugin/{NAME}/maafw"
+    assert set(paths) == {
+        f"{prefix}/project/detect",
+        f"{prefix}/shell-instances",
+        f"{prefix}/shell-instances/import",
+        f"{prefix}/shell-instances/apply",
+    }
+    assert {
+        path: methods["post"]["operationId"]
+        for path, methods in paths.items()
+        if methods["post"].get("x-auto-mas-mcp")
+    } == {
+        f"{prefix}/shell-instances": "list_maafw_shell_instances_api_scripts_maafw_shell_instances_post",
+        f"{prefix}/shell-instances/import": "import_maafw_shell_instances_api_scripts_maafw_shell_instances_import_post",
+    }
 
 
 @pytest.mark.asyncio

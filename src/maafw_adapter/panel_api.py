@@ -9,8 +9,9 @@ from uuid import UUID
 
 from auto_mas_core import Config, Plugin
 from auto_mas_core.host.task_game import game_is_emulator
+from auto_mas_core.services import wait_until_settled
 from fastapi import APIRouter, Depends, HTTPException, Request
-from maafw_adapter_kit.option_secrets import is_sealed_secret
+from maafw_adapter_kit.config_signals import fill_defaults
 from maafw_adapter_kit.owner_entry import record_payload, write_or_raise
 from maafw_adapter_kit.services import (
     PROJECT_CONFIRM,
@@ -27,11 +28,12 @@ from maafw_adapter_kit.services import (
     update_request,
     view_ensure_request,
 )
+from maafw_adapter_kit.snapshot_privacy import public_queue_snapshot
 from maafw_interface.interface.loader import (
     MaaFWInterfaceLoadError,
     load_interface_model_cached,
 )
-from maafw_interface.interface.models import map_password_values, password_input_names
+from maafw_interface.interface.models import password_input_names
 from maafw_interface.interface.preview import build_interface_preview_data
 from maafw_interface.runner.game_package import resolve_game_package, resource_paths_for
 from pydantic import BaseModel, Field, JsonValue, StringConstraints, ValidationError
@@ -263,6 +265,7 @@ async def _open_project(script: MaaFWConfig, source: Path | None = None):
                 await write_or_raise(OWNER, script_id, patch, holds_lock=True)
             if opened.kind != "opened":
                 raise HTTPException(409, opened.reason or "项目操作已停止")
+            await fill_defaults(script, holds_lock=True)
             return {"path": script.Info.Path, "changed": bool(opened.record_update)}
         finally:
             try:
@@ -271,12 +274,7 @@ async def _open_project(script: MaaFWConfig, source: Path | None = None):
                 await script.unlock(ticket)
 
     # 完成视图切换和配置写回后再解锁，即使编辑页已关闭。
-    work = asyncio.create_task(run())
-    try:
-        return await asyncio.shield(work)
-    except asyncio.CancelledError:
-        await asyncio.gather(work, return_exceptions=True)
-        raise
+    return await wait_until_settled(run())
 
 
 @router.post("/editor/script/{script_id}/environment")
@@ -379,22 +377,9 @@ async def other_queues(script: UserPanel, user_id: UUID):
     for uid, user in script.users.items():
         if uid == user_id:
             continue
-        snapshot = json.loads(user.Task.TaskSnapshot)
-        snapshot.pop("globalOptions", None)
-        snapshot["taskOptions"] = _without_sealed_values(
-            map_password_values(snapshot.get("taskOptions", {}), fields, lambda *_: "")
-        )
+        snapshot = public_queue_snapshot(json.loads(user.Task.TaskSnapshot), fields)
         queues.append({"id": uid, "name": user.Info.Name, "snapshot": snapshot})
     return queues
-
-
-def _without_sealed_values(value: JsonValue) -> JsonValue:
-    # 项目更新删掉了密码字段时，旧快照里仍可能保留该字段的密文。
-    if isinstance(value, dict):
-        return {key: _without_sealed_values(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_without_sealed_values(item) for item in value]
-    return "" if isinstance(value, str) and is_sealed_secret(value) else value
 
 
 class QueueTemplate(BaseModel):
@@ -418,13 +403,7 @@ async def save_templates(script: UserPanel, payload: SaveTemplatesIn):
         interface = await asyncio.to_thread(load_interface_model_cached, root)
         fields = password_input_names(interface)
         for template in payload.templates:
-            snapshot = template.snapshot.copy()
-            snapshot.pop("globalOptions", None)
-            snapshot["taskOptions"] = _without_sealed_values(
-                map_password_values(
-                    snapshot.get("taskOptions", {}), fields, lambda *_: ""
-                )
-            )
+            snapshot = public_queue_snapshot(template.snapshot, fields)
             templates.append({"name": template.name, "snapshot": snapshot})
     # 在准备数据后核对现值并提交，避免覆盖另一个账号刚改的模板。
     ticket = await script.try_lock_x(cascade=False)

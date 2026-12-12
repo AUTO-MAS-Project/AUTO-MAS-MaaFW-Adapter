@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { selectPopup } from '../../shared/popup'
 import { useOperationFeedback } from '../../shared/operationFeedback'
 import { requestEditor } from '../../shared/requestEditor'
 import { panelTranslator } from '../../shared/translatePanel'
@@ -20,7 +21,9 @@ const props = defineProps<{
   describeSource: (snapshot: MaaFWTaskSnapshot) => MaaFWQueueSource
   replaceQueue: (source: MaaFWQueueSource) => Promise<void>
 }>()
-const emit = defineEmits<{ imported: [snapshot: MaaFWTaskSnapshot] }>()
+const emit = defineEmits<{
+  imported: [snapshot: MaaFWTaskSnapshot, maskedGlobalInputs: Record<string, string[]>]
+}>()
 
 const panel = inject(queuePanelKey)!
 const t = panelTranslator(panel)
@@ -127,12 +130,16 @@ function apply() {
         await props.replaceQueue(pickedUser.value)
       } else {
         const { data } = await requestEditor<{
-          data: { result: MaaFWShellInstanceImportItem | null; snapshot: MaaFWTaskSnapshot | null }
+          data: {
+            result: MaaFWShellInstanceImportItem | null
+            snapshot: MaaFWTaskSnapshot | null
+            maskedGlobalInputs: Record<string, string[]>
+          }
         }>(panel, 'POST', '/shell/apply', { instance: picked.value, path: pickedDir.value })
         if (!data.result?.success || !data.snapshot) {
           throw new Error(data.result?.error || t('shellQueueImportFailed'))
         }
-        emit('imported', data.snapshot)
+        emit('imported', data.snapshot, data.maskedGlobalInputs)
         panel.notify(
           'success',
           t('shellQueueImportDone', { count: data.result.importedTaskCount ?? 0 })
@@ -167,6 +174,7 @@ function apply() {
 
   <AppModal
     v-model:open="modalOpen"
+    wrap-class-name="mas-plugin-maafw_adapter"
     :title="t('shellQueueImportTitle')"
     :ok-text="t('shellQueueImportOk')"
     :cancel-text="t('cancel')"
@@ -238,6 +246,7 @@ function apply() {
       <a-spin :spinning="working" :class="{ 'queue-import-spin': working }">
         <a-select
           v-if="instances.length > 0"
+          v-bind="selectPopup"
           v-model:value="picked"
           class="shell-queue-import-select"
           :options="instanceOptions"

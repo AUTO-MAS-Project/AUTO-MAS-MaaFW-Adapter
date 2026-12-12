@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { PluginPanelContext } from '@auto-mas/host'
+import { DEFAULT_DROPDOWN_OVERLAY_STYLE, resolvePluginPopupContainer } from '@auto-mas/controls'
+import { dropdownPopup } from '../../shared/popup'
 import { provideOperationFeedback } from '../../shared/operationFeedback'
 import { panelTranslator } from '../../shared/translatePanel'
 import { requestEditor } from '../../shared/requestEditor'
@@ -30,6 +32,7 @@ import {
   matchesMaaFWAddTaskKeyword,
 } from './maafwAddTaskMenu'
 import { isMaaFWTaskActiveFor } from './maafwHiddenTasks'
+import { restoreMaaFWShellGlobalInputs } from './maafwGlobalOptions'
 import { getCheckboxCountState } from './maafwOptionConstraints'
 import { isMaaFWOptionActiveFor, resolveMaaFWCheckboxValue } from './maafwOptionValues'
 import {
@@ -617,8 +620,15 @@ function saveTemplate(name: string) {
   })
 }
 
-function applyImportedSnapshot(value: MaaFWTaskSnapshot) {
-  importedSnapshot.value = value
+function applyImportedSnapshot(value: MaaFWTaskSnapshot, maskedGlobalInputs: Record<string, string[]>) {
+  importedSnapshot.value = {
+    ...value,
+    globalOptions: restoreMaaFWShellGlobalInputs(
+      value.globalOptions,
+      snapshot.value.globalOptions,
+      maskedGlobalInputs
+    ),
+  }
   selectTask(visibleOrder.value[0] ?? '')
 }
 </script>
@@ -670,7 +680,8 @@ function applyImportedSnapshot(value: MaaFWTaskSnapshot) {
                 :value="[]"
                 :options="addTaskOptions"
                 :show-search="{ filter: matchesMaaFWAddTaskKeyword, matchInputWidth: false }"
-                :dropdown-menu-column-style="{ minWidth: '180px' }"
+                :get-popup-container="resolvePluginPopupContainer"
+                :dropdown-menu-column-style="{ ...DEFAULT_DROPDOWN_OVERLAY_STYLE, minWidth: '180px' }"
                 :placeholder="t('addTask')"
                 expand-trigger="hover"
                 class="add-task-cascader"
@@ -708,6 +719,7 @@ function applyImportedSnapshot(value: MaaFWTaskSnapshot) {
             />
             <a-dropdown
               v-else
+              v-bind="dropdownPopup"
               :open="contextMenuOpen"
               :trigger="['contextmenu']"
               @open-change="contextMenuOpen = $event && Boolean(contextTask)"
@@ -809,6 +821,7 @@ function applyImportedSnapshot(value: MaaFWTaskSnapshot) {
       />
       <a-modal
         v-model:open="renameOpen"
+        wrap-class-name="mas-plugin-maafw_adapter"
         :title="t('queueTaskRenameTitle')"
         width="480px"
         :ok-text="t('ok')"

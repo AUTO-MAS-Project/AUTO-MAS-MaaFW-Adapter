@@ -52,6 +52,7 @@
 
         <a-select
           v-else-if="option.type === 'select' || option.type === 'scan_select'"
+          v-bind="selectPopup"
           :value="getStringValue(option)"
           :disabled="disabled"
           class="option-control"
@@ -229,6 +230,8 @@
 </template>
 
 <script setup lang="ts">
+import { selectPopup } from '../../shared/popup'
+import { SECRET_VALUE_PREFIX } from './maafwTaskChanges'
 import { useOperationFeedback } from '../../shared/operationFeedback'
 import { panelTranslator } from '../../shared/translatePanel'
 import { computed, onUnmounted, ref } from 'vue'
@@ -403,9 +406,13 @@ const getBooleanInputValue = (option: MaaFWOptionInfo, inputItem: MaaFWOptionInp
   isMaaFWTruthyInputText(effectiveMaaFWInputFieldValue(inputItem, getStoredValue(option)))
 
 // 没填（存的是空串或没存）时显示项目 default，与运行器回落一致；清空提交存空串，下次仍显示 default
-const getTextInputValue = (option: MaaFWOptionInfo, inputItem: MaaFWOptionInputInfo) =>
-  inputDrafts.value[inputDraftKey(option.name, inputItem.name)] ??
-  effectiveMaaFWInputFieldValue(inputItem, getStoredValue(option))
+const getTextInputValue = (option: MaaFWOptionInfo, inputItem: MaaFWOptionInputInfo) => {
+  const draft = inputDrafts.value[inputDraftKey(option.name, inputItem.name)]
+  if (draft !== undefined) return draft
+  // 项目撤掉 password 标记后，旧密文仍需随快照保存，但不能作为普通文本或路径显示。
+  const value = effectiveMaaFWInputFieldValue(inputItem, getStoredValue(option))
+  return value.startsWith(SECRET_VALUE_PREFIX) ? '' : value
+}
 
 const saveOptionValue = (optionName: string, value: MaaFWTaskOptionValue) =>
   props.save({ ...props.values, [optionName]: value })
