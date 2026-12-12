@@ -13,6 +13,8 @@ jobs:
   build:
     name: 构建与校验
     runs-on: ubuntu-latest
+    outputs:
+      wheel_artifact_id: ${{ steps.distributions.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -65,9 +67,10 @@ jobs:
       - name: 提示发布开关
         if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_ENABLED != 'true'
         run: echo "::notice::仓库变量 PUBLISH_ENABLED 不是 'true'，这次只构建不上传"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - id: distributions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: python-distributions
+          name: python-distributions-${{ github.run_attempt }}
           path: dist/*
           if-no-files-found: error
 
@@ -81,11 +84,17 @@ jobs:
       name: pypi
       url: https://pypi.org/p/auto-mas-maafw-adapter
     permissions:
+      actions: read
       id-token: write
     steps:
+      - name: 确认已核验的发布批次
+        env:
+          VERIFIED_ID: ${{ needs.mas-plugin-compliance.outputs.verified_artifact_id }}
+        run: '[[ "$VERIFIED_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: verified-wheels-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.mas-plugin-compliance.outputs.verified_artifact_id }}
+          github-token: ${{ github.token }}
           path: dist/
       - name: 上传前复核受检目录中的所有文件
         working-directory: dist
@@ -104,7 +113,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: AUTO-MAS-Project/AUTO-MAS-MaaFW/.github/workflows/check-wheels.yml@292f29ab114919efde0bad4fda27d583d31c05ed
+    uses: AUTO-MAS-Project/AUTO-MAS-MaaFW/.github/workflows/check-wheels.yml@da1f683425fb06d2d5d716de2a443ace11e20e18
     with:
+      wheel_artifact_id: ${{ needs.build.outputs.wheel_artifact_id }}
       expected_wheels: 1
       enforcement: ${{ github.event_name == 'pull_request' && 'shadow' || 'enforce-strict' }}

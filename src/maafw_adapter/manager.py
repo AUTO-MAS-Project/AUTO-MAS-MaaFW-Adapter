@@ -359,6 +359,8 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             ]
         self._snapshot_runnable_users()
         if not self.runnable_user_uids:
+            if self._expander is not None:
+                self._expander.report_account_admission(False)
             return "MFW 没有可运行的账号，请在账号管理页添加并启用至少一个账号"
 
         # 与旧专项 lock_script_config 同一约定：拿到托管锁后由 L2 选定游戏会话（游戏 /
@@ -715,9 +717,6 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
 
     async def main_task(self) -> None:
         self.check_result = await self.check()
-        if self._expander is not None:
-            # 托管准备异常由宿主结算。准备返回后，只有锁内复核通过才上报准入。
-            self._expander.report_account_admission(False)
         if self.check_result != "Pass":
             benign = self.check_result in _BENIGN_SKIPS
             await self.script_info.set_log(self.check_result)
@@ -792,6 +791,10 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             await self._ensure_project_environment("BeforeRun")
 
         await self._record_project_run()
+
+        # 准备阶段提前退出时由宿主复核指定名单。开始派发后，按锁内复核结果结算。
+        if self._expander is not None:
+            self._expander.report_account_admission(False)
 
         # AutoProxy 的 main_task / final_task 都是**按账号**的（final_task 会
         # 结算该账号的代理次数、剩余天数并释放项目锁），因此每个账号各建一个。

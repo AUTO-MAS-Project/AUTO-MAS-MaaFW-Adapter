@@ -85,8 +85,21 @@ async def test_busy_project_keeps_unstarted_accounts_skipped(monkeypatch):
     assert run.script_info.log == SKIP_OCCUPIED
     assert run.script_info.status == "跳过"
     assert [item.status for item in run.script_info.user_list] == ["跳过"]
-    assert run.script_info._plugin_has_admitted_user is False
+    assert run.script_info._plugin_has_admitted_user is None
     run.send_notice.assert_awaited_once_with(level="warning", message=SKIP_OCCUPIED)
+    acquire.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_failed_preparation_leaves_admission_to_host(monkeypatch):
+    run, acquire, _ = await _prepare_manager(monkeypatch, {uuid4(): _account("A")})
+    run._record_project_run = AsyncMock(side_effect=RuntimeError("准备失败"))
+    try:
+        with pytest.raises(RuntimeError, match="准备失败"):
+            await run.main_task()
+    finally:
+        await run.callbacks.close()
+    assert run.script_info._plugin_has_admitted_user is None
     acquire.assert_not_awaited()
 
 
@@ -267,7 +280,7 @@ async def test_displayed_users_do_not_count_as_admitted_when_all_invalid(monkeyp
 
     async def invalidate_after_listing():
         assert [item.name for item in script.user_list] == ["A", "B", "C"]
-        assert script._plugin_has_admitted_user is False
+        assert script._plugin_has_admitted_user is None
         del users[a]
         users[b].Info.Status = False
         return "Off"
