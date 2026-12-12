@@ -4,16 +4,18 @@ import asyncio
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from app.config import ConfigCollection, DeletedNodeError
 from auto_mas_core.devices import task as devices
-from auto_mas_core.host.models_task import TaskItem, TaskScriptItem
+from auto_mas_core.host.models_task import TaskItem, TaskScriptItem, TaskUserItem
 from auto_mas_core.utils import UTC4
+from maafw_adapter_kit.project_texts import SKIP_OCCUPIED
 
 from maafw_adapter import manager
 from maafw_adapter.config import MaaFWUserConfig
+from maafw_adapter.expander import MaaFWExpander
 
 
 def _account(name):
@@ -33,12 +35,25 @@ async def _prepare_manager(monkeypatch, users):
     )
     await task.scripts.commit()
     script = task.scripts[uid]
-    # 与宿主派发旧管理器相同，set_users 接管本轮显示名单。
-    script._manager_controls_users = True
-    run = manager.MaaFWEmbeddedManager(script)
-    run.script_config = SimpleNamespace(Run=SimpleNamespace(ProxyTimesLimit=0))
+    # 按 L1 受理顺序发布固定的用户运行节点。之后不能重建名单来模拟准入。
+    await script.set_users(
+        [
+            TaskUserItem(
+                user_id=str(key),
+                name=users[key].Info.Name,
+                info={"params": {"profile": str(key)}},
+            )
+            for key in users.keys()
+        ]
+    )
+    config = SimpleNamespace(
+        Run=SimpleNamespace(ProxyTimesLimit=0),
+        UserData=SimpleNamespace(get=lambda key: users.get(UUID(key))),
+    )
+    expander = MaaFWExpander(script, config)
+    run = manager.MaaFWEmbeddedManager(script, expander=expander)
+    run.script_config = config
     run.user_config = users
-    run.runnable_user_uids = list(users.keys())
     run._snapshot_runnable_users()
     run.check = AsyncMock(return_value="Pass")
     run._resolve_auto_update_mode = AsyncMock(return_value="Off")
@@ -53,6 +68,61 @@ async def _prepare_manager(monkeypatch, users):
     monkeypatch.setattr(manager, "archive_mas_runtime_backup", archive)
     monkeypatch.setattr(manager, "read_overlay_values", lambda _: {})
     return run, acquire, archive
+
+
+@pytest.mark.asyncio
+async def test_busy_project_keeps_unstarted_accounts_skipped(monkeypatch):
+    users = {uuid4(): _account("A")}
+    run, acquire, _ = await _prepare_manager(monkeypatch, users)
+    del run.final_task
+    run.check = AsyncMock(return_value=SKIP_OCCUPIED)
+    run.send_notice = AsyncMock()
+    try:
+        await run.main_task()
+        await run.final_task()
+    finally:
+        await run.callbacks.close()
+    assert run.script_info.log == SKIP_OCCUPIED
+    assert run.script_info.status == "跳过"
+    assert [item.status for item in run.script_info.user_list] == ["跳过"]
+    assert run.script_info._plugin_has_admitted_user is False
+    run.send_notice.assert_awaited_once_with(level="warning", message=SKIP_OCCUPIED)
+    acquire.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dispatch_preserves_host_snapshot_and_skips_initially_disabled(
+    monkeypatch,
+):
+    users = {uuid4(): _account(name) for name in "ABC"}
+    a, b, c = users
+    users[b].Info.Status = False
+    run, acquire, _ = await _prepare_manager(monkeypatch, users)
+    script = run.script_info
+    snapshot = tuple(script.user_list)
+    # 受理后新增、重排或重新启用账号，不能改变已派发的本轮名单。
+    users[b].Info.Status = True
+    users[a] = users.pop(a)
+    users[uuid4()] = _account("D")
+    observed = []
+
+    async def execute():
+        item = script.user_list[script.current_index]
+        observed.append(item.info.params["profile"])
+        await item.set_state(status="完成")
+
+    run._build_inner_task = lambda route: SimpleNamespace(main_task=execute)
+    try:
+        await run.main_task()
+    finally:
+        await run.callbacks.close()
+    assert observed == [str(a), str(c)]
+    assert [item.status for item in script.user_list] == ["完成", "跳过", "完成"]
+    assert all(
+        before is after
+        for before, after in zip(snapshot, script.user_list, strict=True)
+    )
+    assert [call.args[0] for call in acquire.await_args_list] == [users[a], users[c]]
 
 
 @pytest.mark.asyncio

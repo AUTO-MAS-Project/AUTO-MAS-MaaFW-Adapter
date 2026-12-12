@@ -21,8 +21,7 @@
 """通用 MFW 的 L3 外壳：整轮交给沿用的脚本级管理器。
 
 插件路径在建 L3 之前，L2 已经拿了托管 X 锁（不可重入），所以管理器以「宿主已持锁」
-模式运行。旧路径由 L2 交给管理器的几样（history、context、``_manager_controls_users``）
-在这里补上。管理器模块只在函数体内导入（声明登记时不必拉起整条运行编排）。
+模式运行。沿用受理时生成的账号节点，锁内复核后再经 L3 上报准入。管理器模块只在函数体内导入（声明登记时不必拉起整条运行编排）。
 """
 
 from __future__ import annotations
@@ -53,14 +52,12 @@ class MaaFWExpander(UserExpander):
         )  # 函数内导入（声明登记时不拉起运行编排）
 
         manager = MaaFWEmbeddedManager(
-            self.script_info, host_locked_config=self.script_config
+            self.script_info, host_locked_config=self.script_config, expander=self
         )
         manager.history = self.history
         manager.context = self.context
         manager.device = self.device
         manager._parent_device = self.device
-        # L2 收尾时复位（app/task/script_expander.py）
-        self.script_info._manager_controls_users = True
         _ACTIVE_RUNS.add(self)
         try:
             await manager._execute_task()
