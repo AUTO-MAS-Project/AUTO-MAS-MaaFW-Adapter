@@ -10,7 +10,7 @@
 
 ## 依赖
 
-本次预发布版精确依赖 `auto-mas-core==5.10.0b2.dev2`。仍依赖旧前缀 `/api/scripts/maafw/` 或专属 WebSocket 进度事件的客户端须先完成迁移。项目更新作业可以按托管查询状态，见[配套版本与验收范围](https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW/pull/10)。
+本版本精确依赖 `auto-mas-core==5.10.0b2.dev2`。仍依赖旧前缀 `/api/scripts/maafw/` 或专属 WebSocket 进度事件的客户端须先完成迁移。项目更新作业可以按托管查询状态，见[配套版本与验收范围](https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW/blob/main/docs/sdk-compatibility.md)。
 
 - 开发版按 [pyproject.toml](pyproject.toml) 中的 `auto-mas-core` 精确版本与宿主配套。插件使用集合信号获得复制来源，账号保存复用配置的 `model_validate()` 与 `update()`。
 - `auto-mas-maafw-interface`、`auto-mas-maafw-native` 和 `auto-mas-maafw-adapter-kit` 分别提供项目解析、原生库识别和专项共用逻辑。
