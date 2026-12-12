@@ -205,6 +205,7 @@
   "plugins.maafw_adapter.panel.queueTaskRename": "名前の変更",
   "plugins.maafw_adapter.panel.queueTaskRenameTitle": "表示名を変更",
   "plugins.maafw_adapter.panel.queueTaskRuns": "実行 · クリックでスキップ",
+  "plugins.maafw_adapter.panel.queueTaskEnabled": "タスク {name} を有効にする",
   "plugins.maafw_adapter.panel.queueTaskRunsOnWeekdays": "指定した曜日に実行 · クリックでスキップ",
   "plugins.maafw_adapter.panel.queueTaskSkipped": "スキップ · クリックで実行",
   "plugins.maafw_adapter.panel.queueTaskWeekdays": "実行する曜日",

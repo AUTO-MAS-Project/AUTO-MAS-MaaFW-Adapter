@@ -205,6 +205,7 @@
   "plugins.maafw_adapter.panel.queueTaskRename": "重命名",
   "plugins.maafw_adapter.panel.queueTaskRenameTitle": "修改显示名",
   "plugins.maafw_adapter.panel.queueTaskRuns": "运行 · 点击改为跳过",
+  "plugins.maafw_adapter.panel.queueTaskEnabled": "启用任务 {name}",
   "plugins.maafw_adapter.panel.queueTaskRunsOnWeekdays": "按运行日运行 · 点击改为跳过",
   "plugins.maafw_adapter.panel.queueTaskSkipped": "跳过 · 点击改为运行",
   "plugins.maafw_adapter.panel.queueTaskWeekdays": "运行日",

@@ -43,6 +43,10 @@ from maafw_adapter_kit.services import (
     script_request,
     view_ensure_request,
 )
+from maafw_adapter_kit.snapshot_privacy import (
+    masked_global_inputs,
+    public_queue_snapshot,
+)
 from maafw_interface.interface.loader import (
     MaaFWInterfaceLoadError,
     load_interface_model_cached,
@@ -67,7 +71,6 @@ from .shell_instances import (
     plan_instance_import,
     scan_shell_instances,
 )
-from .snapshot_privacy import masked_global_inputs, public_queue_snapshot
 
 #: 端点日志沿用原来记在项目更新端点下的名字
 logger = get_logger("托管管理 API")

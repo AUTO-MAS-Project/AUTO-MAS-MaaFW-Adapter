@@ -20,13 +20,16 @@ from app.plugin.types import PluginState
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from maafw_adapter_kit.services import PROJECT_MANAGED_FIND, PROJECT_VIEW_ENSURE, Reply
+from maafw_adapter_kit.snapshot_privacy import (
+    masked_global_inputs,
+    public_queue_snapshot,
+)
 from maafw_native.layout import view_dir
 
 import maafw_adapter
 from maafw_adapter import panel_api, shell_api
 from maafw_adapter.config import MaaFWConfig
 from maafw_adapter.plugin import Plugin as Adapter
-from maafw_adapter.snapshot_privacy import masked_global_inputs, public_queue_snapshot
 
 NAME = "maafw_adapter"
 SOURCE = Path(__file__).resolve().parents[1]

@@ -28,6 +28,7 @@ from maafw_adapter_kit.services import (
     update_request,
     view_ensure_request,
 )
+from maafw_adapter_kit.snapshot_privacy import public_queue_snapshot
 from maafw_interface.interface.loader import (
     MaaFWInterfaceLoadError,
     load_interface_model_cached,
@@ -47,7 +48,6 @@ from .api import (
 )
 from .config import MaaFWConfig
 from .services import PLUGIN_ID, client
-from .snapshot_privacy import public_queue_snapshot
 
 router = APIRouter()
 
