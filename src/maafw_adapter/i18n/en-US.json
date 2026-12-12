@@ -205,6 +205,7 @@
   "plugins.maafw_adapter.panel.queueTaskRename": "Rename",
   "plugins.maafw_adapter.panel.queueTaskRenameTitle": "Edit display name",
   "plugins.maafw_adapter.panel.queueTaskRuns": "Runs · click to skip",
+  "plugins.maafw_adapter.panel.queueTaskEnabled": "Enable task {name}",
   "plugins.maafw_adapter.panel.queueTaskRunsOnWeekdays": "Runs on the set days · click to skip",
   "plugins.maafw_adapter.panel.queueTaskSkipped": "Skipped · click to run",
   "plugins.maafw_adapter.panel.queueTaskWeekdays": "Run on",
