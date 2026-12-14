@@ -49,16 +49,14 @@ async def test_execution_session_follows_project_controller(
 
     monkeypatch.chdir(tmp_path)
     await mount_frontend(monkeypatch)
-    payload = (
-        {"execution_session": {"target": saved}} if saved != "main" else {}
-    )
+    payload = {"execution_session": {"target": saved}} if saved != "main" else {}
     uid, script = await Config.add_script("MaaFW", payload=payload)
     assert script.execution_session.target == saved
     child_unprivileged = ExecutionSessionCheckContext(
-        ExecutionSessionSpec(kind="child_session"), False
+        ExecutionSessionSpec(kind="child_session")
     )
     child_elevated = ExecutionSessionCheckContext(
-        ExecutionSessionSpec(kind="child_session"), True
+        ExecutionSessionSpec(kind="child_session")
     )
     assert (
         await Plugin.decl.execution_session_reason(script, child_unprivileged)
@@ -80,7 +78,9 @@ async def test_execution_session_follows_project_controller(
         encoding="utf-8",
     )
     assert await asyncio.to_thread(probe) == expected
-    assert await Plugin.decl.execution_session_reason(script, child_elevated) == expected
+    assert (
+        await Plugin.decl.execution_session_reason(script, child_elevated) == expected
+    )
 
 
 def _publish(registry, plugin, owner):

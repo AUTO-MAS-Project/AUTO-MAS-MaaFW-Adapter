@@ -53,7 +53,9 @@ from .restore import RESTORE_POOLS
 from .services import PLUGIN_ID, REQUIRES, SLOT, client
 
 # 同一个开发版 SDK 号码同时出现在让位前后的宿主。仍内置 MFW 的宿主上不加载。
-_builtin = Config.ScriptConfig.entry_types.get("MaaFWConfig")
+_builtin = (
+    getattr(getattr(Config, "ScriptConfig", None), "entry_types", None) or {}
+).get("MaaFWConfig")
 if _builtin is not None and _builtin.__module__.startswith("app."):
     raise ImportError("当前 AUTO-MAS 仍内置 MFW / M9A / MSS，请换到让位分支")
 
