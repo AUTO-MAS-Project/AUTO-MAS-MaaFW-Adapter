@@ -67,3 +67,64 @@ def test_child_import_without_global_script_registry(tmp_path, mounted):
     code += "import maafw_adapter.plugin"
     result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.asyncio
+async def test_group_lease_reaches_real_inner_constructor(tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from auto_mas_core import TaskMode
+    from auto_mas_core.host.core import Config
+
+    from maafw_adapter.account_run import MaaFWPluginAutoProxyTask
+    from maafw_adapter.expander import MaaFWExpander
+
+    monkeypatch.setattr(Config, "data_path", tmp_path)
+    uid = uuid4()
+    owner = SimpleNamespace(Info=SimpleNamespace(Status=True, RemainedDay=-1))
+    run_user = SimpleNamespace(user_id=str(uid))
+    task_info = SimpleNamespace(mode=TaskMode.SCRIPT_VIEW)
+    script = SimpleNamespace(task_info=task_info, script_id=str(uuid4()), user_list=[run_user], current_index=0, info=SimpleNamespace(status="运行"), set_state=AsyncMock())
+    config = SimpleNamespace(users={})
+    route = SimpleNamespace(root=tmp_path / "pool", pool_id="test-pool")
+    events = []
+    @asynccontextmanager
+    async def group_scope(users):
+        assert users == (run_user,)
+        events.append("enter")
+        try:
+            yield {str(uid): owner}
+        finally:
+            events.append("exit")
+    async def execute(manager):
+        assert events == ["enter"]
+        manager.script_config = manager._host_locked_config
+        manager.user_config = manager._leased_entries
+        assert manager.user_config[uid] is owner
+        inner = manager._build_inner_task(route)
+        try:
+            assert isinstance(inner, MaaFWPluginAutoProxyTask)
+            assert inner.script_info is script
+            assert inner.script_config is config
+            assert inner.user_config is manager._leased_entries
+            assert inner.cur_user_config is owner
+            assert inner.cur_user_item is run_user
+            assert inner.device is expander.device
+            assert inner.history is expander.history
+            assert inner.callbacks is manager.callbacks
+            assert inner.maafw_runtime_pool_root is route.root
+            assert inner.maafw_runtime_pool_id == route.pool_id
+        finally:
+            inner._history_temp.cleanup()
+    monkeypatch.setattr(MaaFWEmbeddedManager, "_execute_task", execute)
+    expander = object.__new__(MaaFWExpander)
+    expander.script_info = script
+    expander.script_config = config
+    expander.task_info = task_info
+    expander.history = object()
+    expander.context = SimpleNamespace()
+    expander.device = SimpleNamespace(control=object())
+    expander.account_group_scope = group_scope
+    expander.check = AsyncMock(return_value=None)
+    await expander.main_task()
+    assert events == ["enter", "exit"]

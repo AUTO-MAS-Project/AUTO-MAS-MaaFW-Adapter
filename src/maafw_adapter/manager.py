@@ -160,6 +160,11 @@ def describe_unsupported_host() -> str | None:
     return describe_unsupported_architecture()
 
 
+def _user_entries(users: Any) -> Mapping[uuid.UUID, Any]:
+    """Return the original account mapping for a collection or a lease."""
+    return users if isinstance(users, Mapping) else users.data
+
+
 class MaaFWEmbeddedManager(NotificationTaskBase):
     """MaaFW 内置运行（第二层）管理器。
 
@@ -354,7 +359,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             # 直接调用旧管理器时未传入 L1 的账号快照。
             self.runnable_user_uids = [
                 uid
-                for uid, cfg in user_config.data.items()
+                for uid, cfg in _user_entries(user_config).items()
                 if cfg.Info.Status
                 and cfg.Info.RemainedDay != 0
                 and self.task_info.is_target_user(str(uid))
@@ -458,7 +463,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         task = MaaFWPluginAutoProxyTask(
             self.script_info,
             self.script_config,
-            self.user_config.data,
+            _user_entries(self.user_config),
             self.emulator_manager,
             # 运行前更新的日志只并入第一位用户；取走后列表清空，后续账号不重复。
             project_update_logs=self._take_project_update_logs(),
