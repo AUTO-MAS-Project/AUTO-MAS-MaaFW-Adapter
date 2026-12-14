@@ -75,7 +75,7 @@
   "plugins.maafw_adapter.panel.deviceOverrides": "Kontogerät überschreibt",
   "plugins.maafw_adapter.panel.apply": "Übernehmen",
   "plugins.maafw_adapter.panel.presets": "Projektvoreinstellungen",
-  "plugins.maafw_adapter.panel.templates": "Vorlage von Warteschablonen",
+  "plugins.maafw_adapter.panel.templates": "Warteschlangenvorlagen",
   "plugins.maafw_adapter.panel.templateName": "Name der Vorlage",
   "plugins.maafw_adapter.panel.saveTemplate": "Warteschlange als Vorlage speichern",
   "plugins.maafw_adapter.panel.rename": "Bezeichnung",
@@ -95,8 +95,8 @@
   "plugins.maafw_adapter.panel.verify": "Die Eingabe entspricht nicht den Projektanforderungen",
   "plugins.maafw_adapter.panel.Name": "Name des Skripts",
   "plugins.maafw_adapter.panel.FollowSource": "Quellordner folgen",
-  "plugins.maafw_adapter.panel.AdbAddress": "ADB address",
-  "plugins.maafw_adapter.panel.AdbPath": "ADB path",
+  "plugins.maafw_adapter.panel.AdbAddress": "ADB-Adresse",
+  "plugins.maafw_adapter.panel.AdbPath": "ADB-Pfad",
   "plugins.maafw_adapter.panel.PackageName": "Android-Paket",
   "plugins.maafw_adapter.panel.LaunchMode": "Startmodus",
   "plugins.maafw_adapter.panel.DirectExe": "Ausführbares Programm starten",
@@ -244,7 +244,7 @@
   "plugins.maafw_adapter.panel.shellQueueImportDone": "Importierte {count} Aufgaben",
   "plugins.maafw_adapter.panel.shellQueueImportFailed": "Fehler beim Import der Shell-Konfiguration",
   "plugins.maafw_adapter.panel.shellQueueImportNone": "Keine Shell-Konfiguration in diesem Ordner",
-  "plugins.maafw_adapter.panel.shellQueueImportNote": "Dies ersetzt die Aufgaben und Optionen des Girokontos durch die aus dieser Konfiguration.",
+  "plugins.maafw_adapter.panel.shellQueueImportNote": "Ersetzt die Aufgaben und Optionen des aktuellen Kontos durch die aus dieser Konfiguration.",
   "plugins.maafw_adapter.panel.shellQueueImportOk": "Warteschlange ersetzen",
   "plugins.maafw_adapter.panel.shellQueueImportSkippedTitle": "{count} Artikel wurden übersprungen",
   "plugins.maafw_adapter.panel.shellQueueImportTaskCount": "{count} Aufgaben im Gehäuse",
@@ -256,5 +256,5 @@
   "plugins.maafw_adapter.panel.unknownType": "Unbekannt",
   "plugins.maafw_adapter.panel.yes": "Ja",
   "plugins.maafw_adapter.scripts.type.MaaFW": "MaaFW (MAA-Projekte)",
-  "plugins.maafw_adapter.scripts.create.typeDesc.MaaFW": "Läuft jedes MaaFramework Projekt, das einen interface.json Schiffe"
+  "plugins.maafw_adapter.scripts.create.typeDesc.MaaFW": "Führt MaaFramework-Projekte aus, die eine interface.json enthalten."
 }
