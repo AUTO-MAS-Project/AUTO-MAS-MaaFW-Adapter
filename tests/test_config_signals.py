@@ -38,20 +38,33 @@ from maafw_adapter.services import SLOT
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("kind", "saved", "expected"),
-    [("Win32", "desktop", None), ("Adb", "main", "unsupported_config")],
+    [("Win32", "child_session", None), ("Adb", "main", "unsupported_config")],
 )
-async def test_desktop_session_follows_project_controller(
+async def test_execution_session_follows_project_controller(
     monkeypatch, tmp_path, kind, saved, expected
 ):
+    from auto_mas_core.adapters.script import ExecutionSessionCheckContext
+    from auto_mas_core.execution_session import ExecutionSessionSpec
     from maafw_native.layout import view_dir
 
     monkeypatch.chdir(tmp_path)
     await mount_frontend(monkeypatch)
-    payload = {"Run": {"ExecutionSession": saved}} if saved == "desktop" else {}
+    payload = (
+        {"execution_session": {"target": saved}} if saved != "main" else {}
+    )
     uid, script = await Config.add_script("MaaFW", payload=payload)
-    assert script.Run.ExecutionSession == saved
-    assert Plugin.decl.desktop_session_reason(script, False) == "unsupported_config"
-    probe = Plugin.decl.desktop_session_reason(script, False, defer_io=True)
+    assert script.execution_session.target == saved
+    child_unprivileged = ExecutionSessionCheckContext(
+        ExecutionSessionSpec(kind="child_session"), False
+    )
+    child_elevated = ExecutionSessionCheckContext(
+        ExecutionSessionSpec(kind="child_session"), True
+    )
+    assert (
+        await Plugin.decl.execution_session_reason(script, child_unprivileged)
+        == "unsupported_config"
+    )
+    probe = Plugin.decl.execution_session_check(script, child_unprivileged)
     assert callable(probe)
     root = view_dir(str(uid))
     root.mkdir(parents=True)
@@ -67,7 +80,7 @@ async def test_desktop_session_follows_project_controller(
         encoding="utf-8",
     )
     assert await asyncio.to_thread(probe) == expected
-    assert Plugin.decl.desktop_session_reason(script, True) == expected
+    assert await Plugin.decl.execution_session_reason(script, child_elevated) == expected
 
 
 def _publish(registry, plugin, owner):

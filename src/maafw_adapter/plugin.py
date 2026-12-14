@@ -21,7 +21,7 @@
 """注册通用 MFW 的托管、账号、执行外壳、属主服务和外壳配置导入端点。
 
 项目视图和默认任务快照通过配置集合及字段信号维护；游戏字段约束目标类型，
-``desktop_session_check`` 按托管当前配置判定桌面分身能力。
+``execution_session_check`` 按托管当前配置判定执行会话能力。
 
 规则 L：本包任何位置（含函数体内）都不导入别的插件包（三块服务插件、M9A、MSS）；要它们做的
 事一律经服务调（``services.client``）。专项共用库 ``maafw_adapter_kit`` 与两块库不是插件。
@@ -91,7 +91,7 @@ class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
         prefetch_check=prefetch_check,
         supports_mod_avd=True,
         activity_game=None,
-        desktop_session_check=lifecycle.desktop_session_check,
+        execution_session_check=lifecycle.execution_session_check,
         first_account_mode="wizard",
         restore_pools=RESTORE_POOLS,
     )
