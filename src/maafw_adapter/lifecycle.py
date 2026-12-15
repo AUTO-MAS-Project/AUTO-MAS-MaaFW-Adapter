@@ -18,17 +18,22 @@
 
 #   Contact: DLmaster_361@163.com
 
-"""按项目控制器判定通用 MFW 的游戏类型与桌面分身能力。"""
+"""按项目控制器判定通用 MFW 的游戏类型与执行会话能力。"""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any
+
+from auto_mas_core.adapters.script import (
+    ExecutionSessionCheckContext,
+    ExecutionSessionCheckReason,
+    ExecutionSessionProbe,
+)
 
 
-def desktop_session_check(
-    script: Any, elevated: bool
-) -> Callable[[], Literal["unsupported_config"] | None]:
+def execution_session_check(
+    script: Any, context: ExecutionSessionCheckContext
+) -> ExecutionSessionProbe:
     """同步取得当前配置，宿主可将项目视图读取推迟到工作线程。"""
     from auto_mas_core.host.task_game import game_is_emulator
     from maafw_interface.interface.loader import load_interface_model_cached
@@ -38,12 +43,13 @@ def desktop_session_check(
     )
     from maafw_native.layout import view_dir
 
+    del context
     script_id = str(script.uid)
     controller = str(script.Info.Controller)
     resource = str(script.Info.Resource)
     emulator_selected = game_is_emulator(script)
 
-    def probe() -> Literal["unsupported_config"] | None:
+    def probe() -> ExecutionSessionCheckReason | None:
         try:
             root = view_dir(script_id)
             if not root.is_dir():
@@ -58,11 +64,11 @@ def desktop_session_check(
             if _select_controller(interface, name).type == "Win32":
                 return None
         except (OSError, ValueError):
-            # 未导入或无法解析的项目不能派到分身。
+            # 未导入或无法解析的项目不能派到非主会话。
             return "unsupported_config"
         return "unsupported_config"
 
     return probe
 
 
-__all__ = ["desktop_session_check"]
+__all__ = ["execution_session_check"]

@@ -37,7 +37,6 @@ from pathlib import Path as NativePath
 from typing import Annotated, ClassVar, Literal, Self
 
 from auto_mas_core import (
-    DesktopSessionRunFields,
     ScriptEntry,
     UserEntry,
     config_manager,
@@ -415,7 +414,7 @@ class MaaFWConfig(ScriptEntry):
 
     Info: InfoFields = Field(default_factory=InfoFields)
 
-    class RunFields(DesktopSessionRunFields):
+    class RunFields(ConfigGroup):
         DailyOnceTasks: JsonListString = Field(
             default_factory=lambda: "[ ]",
             description="每天正常完成一次后，当天剩余时间跳过的 MaaFW 任务名列表",

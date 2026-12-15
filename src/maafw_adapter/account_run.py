@@ -48,7 +48,6 @@ from auto_mas_core.host.utils import UTC4, game_resolution, get_logger, power
 from auto_mas_core.host.utils_common_process_scope import (
     current_process_scope,
 )
-from auto_mas_core.host.utils_common_process_session import desktop_process_target
 from auto_mas_core.services import run_in_worker
 from maafw_adapter_kit.attempt_ledger import MaaFWAttemptLedger
 from maafw_adapter_kit.device_state import (
@@ -969,7 +968,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
 
         game_path_error: str | None = None
         if (
-            desktop_process_target.get() is not None
+            self.script_info.info.execution_session.kind != "main"
             and run_plan.controllerType != "Win32"
         ):
             raise ValueError("MaaFW 桌面分身仅支持 Win32 控制器")
@@ -1864,7 +1863,6 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
 
         reason = await workstation_lock_reason(
             self.run_plan.controllerType if self.run_plan is not None else None,
-            desktop_process_target.get(),
         )
         if reason is not None:
             raise MaaFWWorkstationLocked(WORKSTATION_LOCKED_MESSAGE)
