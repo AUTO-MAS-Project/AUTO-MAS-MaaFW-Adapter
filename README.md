@@ -1,5 +1,5 @@
 <!-- auto-mas:i18n
-{"display_name_i18n":{"zh_CN":"MFW 专项","en":"MFW Adapter","ja":"MFW アダプター"},"description_i18n":{"zh_CN":"运行任何带 interface.json 的 MaaFramework 项目","en":"Run any MaaFramework project that ships an interface.json","ja":"interface.json を備えた MaaFramework プロジェクトを実行します"},"tags_i18n":{"zh_CN":["脚本适配"],"en":["Script adapter"],"ja":["スクリプト"]}}
+{"display_name_i18n":{"de_DE":"MFW-Adapter","sv_SE":"MFW-adapter","zh_TW":"MFW 專項","zh_CN":"MFW 专项","en":"MFW Adapter","ja":"MFW アダプター"},"description_i18n":{"de_DE":"Führt beliebige MaaFramework-Projekte mit einer interface.json aus.","sv_SE":"Kör valfria MaaFramework-projekt som har en interface.json.","zh_TW":"執行任何帶 interface.json 的 MaaFramework 專案","zh_CN":"运行任何带 interface.json 的 MaaFramework 项目","en":"Run any MaaFramework project that ships an interface.json","ja":"interface.json を備えた MaaFramework プロジェクトを実行します"},"tags_i18n":{"de_DE":["Skriptadapter"],"sv_SE":["Skriptadapter"],"zh_TW":["腳本轉接"],"zh_CN":["脚本适配"],"en":["Script adapter"],"ja":["スクリプト"]}}
 -->
 
 # AUTO-MAS MaaFW Adapter
