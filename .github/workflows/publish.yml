@@ -113,7 +113,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: AUTO-MAS-Project/AUTO-MAS-MaaFW/.github/workflows/check-wheels.yml@52e3f05de696c4c54f1f8ccc5e7e6aeb7117bd61
+    uses: AUTO-MAS-Project/AUTO-MAS-MaaFW/.github/workflows/check-wheels.yml@fb7f3b0338e0a744eb342a586f3ce0a2dd7ed247
     with:
       wheel_artifact_id: ${{ needs.build.outputs.wheel_artifact_id }}
       expected_wheels: 1
