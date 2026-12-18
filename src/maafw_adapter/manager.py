@@ -35,7 +35,7 @@ import time
 import uuid
 from asyncio import ensure_future
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -826,11 +826,14 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         for index, item in enumerate(self.script_info.user_list):
             await self.script_info.set_current_index(index)
             user_id = uuid.UUID(item.user_id)
+            game_scope = AsyncExitStack()
             # 按账号选定游戏会话，包住该账号的全部尝试与收尾（关游戏、关模拟器都在
             # _finalize_inner_task 里），账号另绑的目标跑完当场交回。
             try:
                 try:
-                    selected = await self._select_account_game(index, user_id)
+                    selected = await self._select_account_game(
+                        index, user_id, game_scope
+                    )
                 except asyncio.CancelledError:
                     self.stopped_manually = True
                     raise
@@ -868,7 +871,7 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
 
                 try:
                     await wait_until_settled(
-                        ensure_future(self._release_account_game())
+                        ensure_future(self._release_account_game(game_scope))
                     )
                 except Exception as exc:
                     # 账号级清理失败不能覆盖取消，也不能阻断其他账号。
@@ -887,7 +890,9 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         ):
             await self._ensure_project_environment("AfterRun")
 
-    async def _select_account_game(self, index: int, user_id: uuid.UUID) -> bool:
+    async def _select_account_game(
+        self, index: int, user_id: uuid.UUID, game_scope: AsyncExitStack
+    ) -> bool:
         from auto_mas_core.devices.task import acquire_configured_device
         from auto_mas_core.host.models_schema import HistoryWrite
 
@@ -922,6 +927,21 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             if owner.game.game_id == "@parent":
                 self.device = self._parent_device
             else:
+                # 跟宿主 L3 一致：账号快照挂载完才进入设备租约，再用同一配置取得 handle。
+                scope = (
+                    self._expander.account_game_scope
+                    if self._expander is not None
+                    else None
+                )
+                if scope is not None:
+                    try:
+                        await game_scope.enter_async_context(
+                            scope(self.script_info.user_list[index])
+                        )
+                    except Exception as error:
+                        # 设备租约可能已被宿主撤销；保留账号的失败结果，不重复提交历史。
+                        await self._fail_account_game(index, user_id, str(error))
+                        return False
                 (
                     self._account_game_ticket,
                     self.device,
@@ -958,12 +978,15 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
                 logger.warning(f"资源准备失败历史保存失败：{failure}")
             return False
 
-    async def _release_account_game(self) -> None:
+    async def _release_account_game(self, game_scope: AsyncExitStack) -> None:
         from auto_mas_core.host.core import GameManager
 
         try:
-            if self._account_game_ticket is not None:
-                await GameManager.unsubscribe(self._account_game_ticket)
+            try:
+                if self._account_game_ticket is not None:
+                    await GameManager.unsubscribe(self._account_game_ticket)
+            finally:
+                await game_scope.aclose()
         finally:
             self._account_game_ticket = None
             self.device = self._parent_device
