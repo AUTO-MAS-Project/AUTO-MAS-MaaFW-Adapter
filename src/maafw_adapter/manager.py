@@ -271,7 +271,11 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
             return "MFW 托管 ID 无效，请刷新后重试"
 
         try:
-            script_config = (self._host_locked_config if self._host_locked_config is not None else Config.ScriptConfig[script_uid])
+            script_config = (
+                self._host_locked_config
+                if self._host_locked_config is not None
+                else Config.ScriptConfig[script_uid]
+            )
         except (KeyError, ValueError):
             return "MFW 托管配置不存在，请刷新后重试"
 
@@ -510,7 +514,11 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
         """队列预下载：项目更新服务发现完整包更新就下进共享缓存，候选（``prefetch_token``）留到
         运行前更新核对后用。"""
 
-        config = (self._host_locked_config if self._host_locked_config is not None else Config.ScriptConfig[uuid.UUID(self.script_info.script_id)])
+        config = (
+            self._host_locked_config
+            if self._host_locked_config is not None
+            else Config.ScriptConfig[uuid.UUID(self.script_info.script_id)]
+        )
         script_id = str(self.script_info.script_id)
         await self.discard_prefetched_update()
         reply = await service_client("队列预下载").run(

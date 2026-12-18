@@ -28,11 +28,11 @@ dependencies = [
 ]
 
 [project.urls]
-Changelog = "https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW-Adapter/blob/master/CHANGELOG.md"
-Homepage = "https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW-Adapter"
-Repository = "https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW-Adapter"
-Documentation = "https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW-Adapter/blob/master/README.md"
-Issues = "https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW-Adapter/issues"
+Changelog = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-maafw/blob/master/CHANGELOG.md"
+Homepage = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-maafw"
+Repository = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-maafw"
+Documentation = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-maafw/blob/master/README.md"
+Issues = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-maafw/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
