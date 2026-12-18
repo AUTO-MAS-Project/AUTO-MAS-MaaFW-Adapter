@@ -174,30 +174,102 @@ async def test_inherited_binding_does_not_request_another_device(monkeypatch, re
     owner.commit.assert_not_called()
 
 
+@pytest.mark.parametrize("denied", [False, True], ids=["mount-fails", "host-denies"])
 @pytest.mark.asyncio
-async def test_rejected_account_game_uses_failure_without_fallback(monkeypatch):
+async def test_device_scope_failure_records_history_once_and_releases_leases(
+    monkeypatch, denied
+):
+    from app.execution_session import games
+    from app.execution_session.errors import SessionUnsupported
+    from app.execution_session.remote_runner import RemoteL3Runner
+    from app.execution_session.rpc_bridge import Accounts, HistorySession
     from auto_mas_core.devices import task as devices
+    from auto_mas_core.host.core import History
 
-    @asynccontextmanager
-    async def refused(_user):
-        raise RuntimeError("independent device is unavailable")
-        yield
+    manager, uid, user, worker_owner = _device_selection(remote=True)
+    user.uid = uuid4()
+    user.user_id = str(uid)
+    user.name = user.info.name
+    user.set_state = AsyncMock()
+    script = manager.script_info
+    script.uid = uuid4()
+    script.root = manager.task_info
+    script.users = {str(user.uid): user}
+    script.name = script.info.name
+    script.status = "运行"
+    script.set_log = AsyncMock()
+    del manager._fail_account_game
+    manager._user_report_lines = {}
+    manager.send_notice = AsyncMock()
 
+    ticket = SimpleNamespace(token=uuid4())
+    host_owner = SimpleNamespace(_lock_x=ticket.token, unlock=AsyncMock())
+    runner = RemoteL3Runner(
+        script, SimpleNamespace(_lock_x=uuid4(), users={str(uid): host_owner})
+    )
+    runner._held[str(user.uid)] = host_owner, ticket
+
+    async def reserve(key, owner, **_kwargs):
+        assert key == str(user.uid) and owner is host_owner
+        if denied:
+            raise SessionUnsupported("device reservation refused")
+        runner.games.tickets[key] = ticket
+        return {"uid": "independent", "device_id": "account-device"}
+
+    async def call(method, **payload):
+        return await runner.dispatch(method, payload)
+
+    bridge = SimpleNamespace(call=call)
+    accounts = Accounts(bridge, type(worker_owner))
+    accounts._mounted_users[str(user.uid)] = worker_owner
+    manager._expander.account_game_scope = accounts.game
+    manager.history = HistorySession(bridge)
+    reserve = AsyncMock(side_effect=reserve)
+    mount = AsyncMock(side_effect=RuntimeError("approved device could not mount"))
+    release = AsyncMock()
+    record = AsyncMock()
     acquire = AsyncMock()
-    manager, uid, _, owner = _device_selection(remote=True, account_game_scope=refused)
+    monkeypatch.setattr(runner.games, "reserve", reserve)
+    monkeypatch.setattr(games, "mount_client", mount)
+    monkeypatch.setattr("auto_mas_core.host.core.GameManager.unsubscribe", release)
+    monkeypatch.setattr(History, "record", record)
     monkeypatch.setattr(devices, "acquire_configured_device", acquire)
+
     scope = AsyncExitStack()
     try:
         assert not await manager._select_account_game(0, uid, scope)
         assert manager.device is None
+        user.set_state.assert_awaited_once_with(status="异常")
+        record.assert_awaited_once()
+        row = record.await_args.args[0]
+        assert row.status == "error"
+        assert row.username == user.info.name
+        reason = (
+            "device reservation refused"
+            if denied
+            else "approved device could not mount"
+        )
+        assert reason in row.message
+        assert reason in manager._user_report_lines[user.user_id]
+
+        if denied:
+            mount.assert_not_awaited()
+            release.assert_not_awaited()
+            host_owner.unlock.assert_awaited_once_with(ticket)
+        else:
+            mount.assert_awaited_once()
+            # Mount failed after grant: the SDK returns the device before reporting,
+            # but the original account lease remains valid until batch cleanup.
+            release.assert_awaited_once_with(ticket)
+            host_owner.unlock.assert_not_awaited()
     finally:
         await manager._release_account_game(scope)
-    manager._fail_account_game.assert_awaited_once_with(
-        0, uid, "independent device is unavailable"
-    )
-    manager.history.save_user_history.assert_not_awaited()
+        await runner.dispatch("release_user", {"uid": str(user.uid)})
+
+    host_owner.unlock.assert_awaited_once_with(ticket)
+    assert not runner.games.tickets
     acquire.assert_not_called()
-    owner.commit.assert_not_called()
+    worker_owner.commit.assert_not_called()
 
 
 @pytest.mark.asyncio

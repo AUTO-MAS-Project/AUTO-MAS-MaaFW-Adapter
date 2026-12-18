@@ -934,14 +934,11 @@ class MaaFWEmbeddedManager(NotificationTaskBase):
                     else None
                 )
                 if scope is not None:
-                    try:
-                        await game_scope.enter_async_context(
-                            scope(self.script_info.user_list[index])
-                        )
-                    except Exception as error:
-                        # 设备租约可能已被宿主撤销；保留账号的失败结果，不重复提交历史。
-                        await self._fail_account_game(index, user_id, str(error))
-                        return False
+                    # 本地挂载也可能失败，走共用资源失败历史；若宿主已结算并撤销账号租约，
+                    # 历史入口会拒绝重复写入。
+                    await game_scope.enter_async_context(
+                        scope(self.script_info.user_list[index])
+                    )
                 (
                     self._account_game_ticket,
                     self.device,
