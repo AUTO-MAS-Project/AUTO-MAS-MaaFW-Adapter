@@ -37,7 +37,7 @@
 
 ### MaaFW 家族队列组件基准（P2-MAAFW-01）
 
-以下 13 件组件以 MaaFW-Adapter 提交 `fd2c4bc9ebd2dd6c3b6a6d2f532cb0223cd4f060` 中的实现为准。文件都在 `frontend/src/features/queue/`。[固定版本的组件源码](https://github.com/AUTO-MAS-Project/AUTO-MAS-MaaFW-Adapter/tree/fd2c4bc9ebd2dd6c3b6a6d2f532cb0223cd4f060/frontend/src/features/queue) · [宿主架构 §16.3](https://github.com/AUTO-MAS-Project/AUTO-MAS/blob/b4f21ec31ad08c65e2b1e240fdceb9fd5ad1cd81/docs/plugin/frontend-architecture.md#L781)
+以下 13 件组件以 MaaFW-Adapter 提交 `fd2c4bc9ebd2dd6c3b6a6d2f532cb0223cd4f060` 中的实现为准。文件都在 `frontend/src/features/queue/`。[固定版本的组件源码](https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-maafw/tree/fd2c4bc9ebd2dd6c3b6a6d2f532cb0223cd4f060/frontend/src/features/queue) · [宿主架构 §16.3](https://github.com/AUTO-MAS-Project/AUTO-MAS/blob/b4f21ec31ad08c65e2b1e240fdceb9fd5ad1cd81/docs/plugin/frontend-architecture.md#L781)
 
 队列页通过 `queuePanelKey` 注入宿主的 `PluginPanelContext`。子组件用 `panelTranslator` 读插件词表，通过 `useMaaFWAssets` 解析项目资源。应用模板和修改队列由页面处理，子组件交回事件或调用页面传入的 `save`。
 

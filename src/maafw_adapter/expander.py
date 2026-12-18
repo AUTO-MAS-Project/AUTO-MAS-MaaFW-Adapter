@@ -67,7 +67,9 @@ class MaaFWExpander(UserExpander):
                     entries = await leases.enter_async_context(
                         self.account_group_scope(tuple(self.script_info.user_list))
                     )
-                    manager._leased_entries = {uuid.UUID(str(uid)): owner for uid, owner in entries.items()}
+                    manager._leased_entries = {
+                        uuid.UUID(str(uid)): owner for uid, owner in entries.items()
+                    }
                 await manager._execute_task()
             error = manager.execution.error
             if (

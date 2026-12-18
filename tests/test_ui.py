@@ -1,9 +1,11 @@
 """验证通用 MaaFW 的编辑块、原生前端产物挂载和 wheel 分发。"""
 
 import json
+import os
+from email.parser import BytesParser
 from pathlib import Path
 from shutil import copy2, copytree
-from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 import pytest
@@ -350,11 +352,23 @@ async def test_user_panel_project_images_are_scoped(monkeypatch, tmp_path):
         assert outside.json() == {"url": None}
 
 
-def test_wheel_contains_ui_and_locales(monkeypatch):
-    from setuptools.build_meta import build_wheel
+def _check_market_metadata(archive):
+    [path] = [p for p in archive.namelist() if p.endswith(".dist-info/METADATA")]
+    info = BytesParser().parsebytes(archive.read(path))
+    for item in info.get_all("Project-URL", []):
+        _, url = item.split(",", 1)
+        parsed = urlsplit(url.strip())
+        assert parsed.scheme in {"https", "http"} and parsed.netloc
 
-    with TemporaryDirectory() as directory:
-        root = Path(directory)
+
+def test_wheel_contains_ui_and_locales(monkeypatch, tmp_path):
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        [wheel] = (SOURCE / "dist").glob("*.whl")
+        assert not PACKAGE.is_relative_to(SOURCE / "src")
+    else:
+        from setuptools.build_meta import build_wheel
+
+        root = tmp_path
         sources = root / "sources"
         sources.mkdir()
         for filename in (
@@ -369,26 +383,27 @@ def test_wheel_contains_ui_and_locales(monkeypatch):
         with monkeypatch.context() as patch:
             patch.chdir(sources)
             wheel = root / build_wheel(str(root))
-        with ZipFile(wheel) as archive:
-            required = {
-                *(
-                    f"{NAME}/ui/{entry}"
-                    for entry in (
-                        "manifest.json",
-                        "script.js",
-                        "script.css",
-                        "user.js",
-                        "user.css",
-                    )
-                ),
-                *(f"{NAME}/i18n/{locale}.json" for locale in LOCALES),
-            }
-            assets = {
-                path.relative_to(sources / "src").as_posix()
-                for folder in ("ui", "i18n")
-                for path in (sources / "src" / NAME / folder).rglob("*")
-                if path.is_file()
-            }
-            assert required <= assets <= set(archive.namelist())
-            for path in assets:
-                assert archive.read(path) == (sources / "src" / path).read_bytes()
+    with ZipFile(wheel) as archive:
+        _check_market_metadata(archive)
+        required = {
+            *(
+                f"{NAME}/ui/{entry}"
+                for entry in (
+                    "manifest.json",
+                    "script.js",
+                    "script.css",
+                    "user.js",
+                    "user.css",
+                )
+            ),
+            *(f"{NAME}/i18n/{locale}.json" for locale in LOCALES),
+        }
+        assets = {
+            path.relative_to(PACKAGE.parent).as_posix()
+            for folder in ("ui", "i18n")
+            for path in (PACKAGE / folder).rglob("*")
+            if path.is_file()
+        }
+        assert required <= assets <= set(archive.namelist())
+        for path in assets:
+            assert archive.read(path) == (PACKAGE.parent / path).read_bytes()
