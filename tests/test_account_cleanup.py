@@ -1,14 +1,15 @@
-"""账号释放游戏订阅失败时，保留失败记录并交回配置锁。"""
+"""账号收尾时释放资源，并保留失败与取消状态。"""
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from app.config import ConfigCollection
 from auto_mas_core.host.core import GameManager, History, Notify
 from test_account_handoff import _prepare_manager
 
+from maafw_adapter import account_run
 from maafw_adapter.config import MaaFWUserConfig
 
 
@@ -87,3 +88,30 @@ async def test_game_unsubscribe_failure_is_local_to_account(monkeypatch, failure
     first, second = report.result.splitlines()[:2]
     assert "收尾失败" in first and "全部完成" not in first
     assert "全部完成" in second
+
+
+@pytest.mark.asyncio
+async def test_cancelling_after_script_releases_display_hold(monkeypatch):
+    started = asyncio.Event()
+    hold = Mock()
+    run = object.__new__(account_run.MaaFWPluginAutoProxyTask)
+    run._display_hold = hold
+    run._user_teardown_pending = True
+    run.cur_user_config = SimpleNamespace(
+        Info=SimpleNamespace(IfScriptAfterTask=True, ScriptAfterTask="after")
+    )
+
+    async def after_script(*_args):
+        started.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(account_run, "execute_script_task", after_script)
+    task = asyncio.create_task(run._finalize_user())
+    await asyncio.wait_for(started.wait(), timeout=2)
+    hold.release.assert_not_called()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    hold.release.assert_called_once_with()
+    assert run._display_hold is None
