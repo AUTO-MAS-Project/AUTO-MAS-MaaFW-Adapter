@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
-import time
 import uuid
 from contextlib import suppress
 from contextvars import copy_context
@@ -12,6 +11,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import auto_mas_core.host.core_notify_formats_maafw as _format_maafw
+from auto_mas_core.execution_session import is_worker
 from auto_mas_core.host.core import Config, Notify
 from auto_mas_core.host.core_notify_task_content import (
     NOTIFY_SCREENSHOT_LIMIT as NOTIFY_SCREENSHOT_LIMIT,
@@ -22,59 +22,56 @@ from auto_mas_core.host.core_notify_task_content import (
 from auto_mas_core.host.core_notify_task_content import (
     screenshot_entries as screenshot_entries,
 )
-from auto_mas_core.host.models_emulator import DeviceBase, DeviceInfo
+from auto_mas_core.host.models_emulator import DeviceInfo
 from auto_mas_core.host.models_notification import LocalNotice
 from auto_mas_core.host.models_schema import (
     HistoryAttachmentInput,
     HistorySnapshotStatistic,
     HistoryWrite,
 )
-from auto_mas_core.host.models_task import LogRecord, ScriptItem, TaskExecuteBase
+from auto_mas_core.host.models_task import LogRecord
 from auto_mas_core.host.services import execute_script_task
-from auto_mas_core.host.task_client import (
-    client_executable_path,
-    client_launcher_path,
-)
-from auto_mas_core.host.task_emulator_core import close_emulator
-from auto_mas_core.host.task_game import (
-    game_device_id,
-    game_target_id,
-)
 from auto_mas_core.host.task_run_flow import (
     begin_attempt,
     point,
 )
-from auto_mas_core.host.utils import UTC4, game_resolution, get_logger, power
-from auto_mas_core.host.utils_common_process_scope import (
-    current_process_scope,
-)
+from auto_mas_core.host.utils import UTC4, get_logger, power
 from auto_mas_core.services import run_in_worker
-from maafw_adapter_kit.attempt_ledger import MaaFWAttemptLedger
-from maafw_adapter_kit.device_state import (
+from maafw_interface.controller_win32.service import (
+    WIN32_NO_WINDOW_RULES_MESSAGE,
+    controller_has_window_rules,
+    find_controller,
+)
+from maafw_interface.host import desktop
+from maafw_interface.host import device_config as dc
+from maafw_interface.host.attempt_ledger import MaaFWAttemptLedger
+from maafw_interface.host.device_state import (
     MaaFWAdbDeviceState,
     choose_game_package,
     optional_int,
 )
-from maafw_adapter_kit.host_client import (
+from maafw_interface.host.history import save_history
+from maafw_interface.host.host_client import (
     WORKSTATION_LOCKED_MESSAGE,
     open_emulator_for_run,
     script_adb_env,
     workstation_lock_reason,
 )
-from maafw_adapter_kit.option_secrets import (
+from maafw_interface.host.lifecycle import AccountWorker
+from maafw_interface.host.option_secrets import (
     DPAPI_SECRET_OPENER,
     open_task_snapshot,
     script_task_snapshots,
     user_task_snapshot,
 )
-from maafw_adapter_kit.owner_entry import record_payload
-from maafw_adapter_kit.proxy_quota import (
+from maafw_interface.host.owner_entry import record_payload
+from maafw_interface.host.proxy_quota import (
     proxy_day_rolled,
     proxy_times_used_up,
     proxy_today,
     success_settlement,
 )
-from maafw_adapter_kit.run_messages import (
+from maafw_interface.host.run_messages import (
     MISSING_TASK_NOTICE_PREFIX,
     completed_result_log_lines,
     describe_failed_result,
@@ -87,75 +84,46 @@ from maafw_adapter_kit.run_messages import (
     result_task_labels,
     signal_attempt_facts,
 )
-from maafw_adapter_kit.run_notices import (
+from maafw_interface.host.run_notices import (
     statistics_mark,
     statistics_title,
     success_notice_text,
 )
-from maafw_adapter_kit.run_record import RUN_RECORD_HISTORY_KEY
-from maafw_adapter_kit.run_settings import (
+from maafw_interface.host.run_record import RUN_RECORD_HISTORY_KEY
+from maafw_interface.host.run_settings import (
     load_json_dict,
     load_script_hotkeys,
     loop_guard,
     period_limits,
     task_time_limits,
 )
-from maafw_adapter_kit.run_verdict import (
+from maafw_interface.host.run_verdict import (
     VERDICT_SIGNAL,
     VERDICT_SUCCEEDED,
     MaaFWWorkstationLocked,
     judge_attempt,
 )
-from maafw_adapter_kit.services import (
+from maafw_interface.host.services import (
     PROJECT_CONTEXT,
     PROJECT_REPAIR,
+    PROJECT_RUN_RELEASE,
     PROJECT_RUN_RESERVE,
-    RUNNER,
-    RUNNER_ACCOUNT_CLOSE,
-    RUNNER_ACCOUNT_OPEN,
-    RUNNER_DESKTOP_CHECK,
-    RUNNER_DESKTOP_LAUNCH,
-    RUNNER_DESKTOP_QUIT,
-    RUNNER_DEVICE_ADB_CONFIG,
-    RUNNER_DEVICE_ADB_PATH,
-    RUNNER_DEVICE_WIN32_CONFIG,
+    RUNNER_FINISH,
     RUNNER_PLAN,
     RUNNER_PRETASK,
-    RUNNER_PRETASK_KILL,
-    RUNNER_PRETASK_RERUN_CHECK,
     Operation,
     Reply,
-    ServiceClient,
-    ServiceUnavailable,
-    account_open_request,
-    account_request,
-    desktop_check_request,
-    desktop_launch_request,
-    desktop_quit_request,
-    desktop_spec,
-    device_adb_config_request,
-    device_adb_path_request,
-    device_win32_config_request,
     event_dispatcher,
     plan_request,
     pretask_request,
-    pretask_rerun_check_request,
     project_context_request,
-    release_run_reservation,
     repair_request,
     script_request,
-    unavailable_message,
 )
-from maafw_adapter_kit.signal_notice import (
+from maafw_interface.host.signal_notice import (
     MAINTENANCE_LAST_STATUS,
     MAINTENANCE_SKIP_MESSAGE,
     SIGNAL_USER_MESSAGES,
-    MaaFWSignalTracker,
-)
-from maafw_interface.controller_win32.service import (
-    WIN32_NO_WINDOW_RULES_MESSAGE,
-    controller_has_window_rules,
-    find_controller,
 )
 from maafw_interface.interface.agent_command import MaaFWAgentCommandPlan
 from maafw_interface.interface.models import (
@@ -167,6 +135,10 @@ from maafw_interface.interface.preview import (
 )
 from maafw_interface.interface.service import (
     MaaFWInterfaceService,
+)
+from maafw_interface.native.layout import view_dir
+from maafw_interface.native.project_runtime import (
+    describe_project_runtime_architecture_mismatch,
 )
 from maafw_interface.run_redaction import (
     log_redaction_notice,
@@ -207,17 +179,12 @@ from maafw_interface.runner.task_selection import (
     describe_plan_failure,
     inspect_task_snapshot,
 )
-from maafw_native.layout import view_dir
-from maafw_native.project_runtime import (
-    describe_project_runtime_architecture_mismatch,
-)
 
 from .services import client as service_client
 
 logger = get_logger("MaaFW 插件自动代理")
 
-# 桌面游戏启停、设备配置、运行前设置、跑计划都在 MFW 运行插件里（经它的服务调，services.client）；
-# 资源包修复与交回项目预约经 MFW 项目插件的服务。
+# 专项借用设备句柄控制游戏，项目、前置任务与执行计划由基础服务处理。
 # 一次尝试算成功、信号、要更新游戏还是失败，失败了重不重试、先不先修资源、重不重启客户端，
 # 都由专项共用库 run_verdict.judge_attempt 判定（运行服务的失败按 code；环境级失败的标记也在那里）；
 # 主循环只读判定。
@@ -227,32 +194,16 @@ logger = get_logger("MaaFW 插件自动代理")
 # worker 发事件时按它定 audience，宿主只对旧格式事件与 stdout 上的原生诊断再用它判。
 
 
-class MaaFWPluginAutoProxyTask(TaskExecuteBase):
-    """MaaFW 插件版 AutoProxy 执行器。"""
+class MaaFWPluginAutoProxyTask(AccountWorker):
+    def __init__(self, expander, user, config, *, device=None):
+        super().__init__(expander, user, config, device=device)
+        self.script_config = expander.script_config
+        self.cur_user_item = user
+        self.cur_user_uid = uuid.UUID(str(user.user_id))
+        self.cur_user_config = config
+        self.project_update_logs = []
+        self.signal_tracker = expander.signal_tracker
 
-    def __init__(
-        self,
-        script_info: ScriptItem,
-        script_config: Any,
-        user_config: Mapping[uuid.UUID, Any],
-        emulator_manager: DeviceBase | None,
-        project_update_logs: list[str] | None = None,
-        signal_tracker: MaaFWSignalTracker | None = None,
-    ):
-        super().__init__()
-
-        if script_info.task_info is None:
-            raise RuntimeError("ScriptItem 未绑定 TaskItem")
-
-        self.task_info = script_info.task_info
-        self.script_info = script_info
-        self.script_config = script_config
-        self.user_config = user_config
-        self.emulator_manager = emulator_manager
-        self.project_update_logs = list(project_update_logs or [])
-        self.cur_user_item = self.script_info.user_list[self.script_info.current_index]
-        self.cur_user_uid = uuid.UUID(self.cur_user_item.user_id)
-        self.cur_user_config = self.user_config[self.cur_user_uid]
         # 有效项目根就是视图：只由托管 ID 推出、不看配置（原生库识别库 view_dir）
         self.project_path = view_dir(str(self.script_info.script_id)).resolve()
         self.interface_model: MaaFWInterface | None = None
@@ -293,10 +244,10 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         # （开没开过、游戏刚启动的时刻、链接拉起的时刻、临时改过的 Unity 分辨率、AttachOnly 兜底关闭的
         # 分界）与运行前设置（停止与清理的状态）都在运行服务那边、跨尝试保留。这里只记桌面游戏作业回报的
         # 开没开过（重试前要不要关、要不要重跑运行前设置）。
-        self._account: str | None = None
-        # 收尾抛出时账号句柄留给随后的 on_crash 关（见 final_task）
-        self._close_account_after_crash = False
+        self._display_backup = None
+        self._client_started = None
         self._desktop_opened = False
+        self._desktop_attached = False
         # 服务作业的事件（日志、进度点、运行记录、阶段）分派回本账号的日志与记账
         self._on_service_event = event_dispatcher(
             log=self._on_service_log,
@@ -320,7 +271,6 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         self.maafw_runtime_pool_id: str | None = None
         # 本轮（整个脚本）的信号账：同一资源已确认维护时后续账号直接跳过，收尾时由
         # 管理器按「信号 + 资源」各发一条通知。管理器传入共享的一份。
-        self.signal_tracker = signal_tracker or MaaFWSignalTracker()
         # 本账号这次运行命中的信号（worker 回报），决定收尾怎么结算。
         self.run_signal: str | None = None
         # 运行前检查发现同一资源本轮已确认在维护、本账号没启动就跳过。
@@ -343,40 +293,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         self._ledger = MaaFWAttemptLedger()
         self._run_record = self._ledger.recorder
 
-    async def _open_account(self) -> None:
-        """开运行服务的账号句柄（桌面游戏与运行前设置两个对象在那边建，同原来任务构造时建）。
-
-        ``run_started_at``（AttachOnly 兜底关闭的分界）取此刻：契约里只能在开账号时给（原来在运行前
-        检查通过之后才记，见 README / 交回里的说明）。
-        """
-
-        reply = await service_client("账号句柄").call(
-            RUNNER_ACCOUNT_OPEN,
-            account_open_request(
-                f"automas-script-maafw:{self.script_info.script_id}",
-                self.cur_user_item.name,
-                time.time(),
-            ),
-        )
-        if reply.failed:
-            raise RuntimeError(reply.message)
-        self._account = str(reply["account"])
-
-    async def _close_account(self) -> None:
-        """关账号句柄（总是成功；还有作业时运行服务延后到最后一个作业结束）。"""
-
-        account, self._account = self._account, None
-        if account is None:
-            return
-        reply = await service_client("账号句柄").call(
-            RUNNER_ACCOUNT_CLOSE, account_request(account)
-        )
-        if reply.failed:
-            logger.warning(f"关闭 MFW 运行账号句柄没成功：{reply.message}")
-
-    async def check(self) -> str:
-        if self._account is None:
-            await self._open_account()
+    async def check_account(self) -> str:
         # 与管理器筛账号同一判据（proxy_quota）：全员到上限时管理器不做运行前更新
         if proxy_times_used_up(self.cur_user_config, self.script_config, self.curdate):
             await self.cur_user_item.set_state(status="跳过")
@@ -401,13 +318,11 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                 # 特调建计划可能提交配置；取消后先等线程结束，不能让它越过 X 锁释放。
                 # 线程里调运行服务的同步操作（desktop_check）：解析器在这里于事件循环上取好，线程里
                 # 每次调用、每次重试都经它现取服务
-                thread_client = self._thread_client()
                 # 桌面分身目标保存在 ContextVar 中，工作线程也要看到本轮的设置。
                 state = await run_in_worker(
                     partial(
                         copy_context().run,
                         self._load_run_state_for_check,
-                        thread_client,
                     )
                 )
                 (
@@ -436,11 +351,10 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                 return MAINTENANCE_SKIP_MESSAGE
 
             if self.run_plan.controllerType == "Adb":
-                emulator_id = game_target_id(self.cur_user_config)
-                emulator_index = game_device_id(
-                    self.cur_user_config, device=self.device
-                )
-                if emulator_id == "-" or emulator_index in ("", "-"):
+                if (
+                    self.device is None
+                    or self.device.control.config.info.type != "emulator"
+                ):
                     await self.cur_user_item.set_state(status="异常")
                     return (
                         "当前 MaaFW controller 需要 ADB，请在托管管理页选择模拟器和实例"
@@ -470,7 +384,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             self.project_path, source_path=Path(source) if source else None
         )
 
-    async def prepare(self) -> None:
+    async def prepare_account(self) -> None:
         start_time = datetime.now().astimezone()
         self.user_start_time = start_time
         self.cur_user_log_started_at = start_time
@@ -486,42 +400,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         if content:
             await self.script_info.set_log("".join(content))
 
-    async def main_task(self) -> None:
-        self.curdate = proxy_today()
-        self.check_result = await self.check()
-        if self.check_result != "Pass":
-            # 也记一行后端日志：否则只有 WS 通知，事后日志里只见「任务开始」紧接「任务结束」。
-            # 「异常」是失败，按 WARNING 记；「跳过」（次数用完、周期已完成）是正常分支。
-            (logger.warning if self.cur_user_item.status == "异常" else logger.info)(
-                f"MFW 用户运行前检查未通过（{self.cur_user_item.name}，{self.cur_user_item.status}）：{self.check_result}"
-            )
-            # 项目被占用不逐个弹窗：所有账号撞的是同一件事，10 个账号就弹 10 次、响 10 次
-            # 提示音。与打开项目（project_session.reserve）那条「整个脚本一句话跳过，别让每个账号在
-            # runner_task 里各报一遍」同一用意；「异常」状态、本账号日志与统计
-            # 照常记（见下面与 final_task），汇总与「仅失败时」推送照常带上它。
-            if self.cur_user_item.status == "异常" and not self.project_busy_skipped:
-                await self.send_notice(
-                    level="error",
-                    message=f"账号 {self.cur_user_item.name} 检查未通过: {self.check_result}",
-                )
-            if self.maintenance_skipped or self.project_busy_skipped:
-                # 同一资源已确认在维护、或项目被占用没跑成：记一份本账号的日志，让代理
-                # 结果汇总与统计信息写明原因（其他跳过原因照旧不记），未派发用户不建历史。
-                # 前面拿到的运行前更新日志也随这份内存日志保留。
-                # 窗口与行号由 _append_log 按本账号日志算好（前面可能还有更新日志与
-                # 检查阶段的特调提示），不再改写成只剩这一行
-                await self.prepare()
-                self._append_log(self.check_result)
-                if self.cur_user_log is not None:
-                    await self.cur_user_log.set_state(status=self.check_result)
-            else:
-                # 没有本账号的日志：窗口只剩检查结果这一行，行号回到 1，
-                # 不接着上一个账号的行号往下数
-                await self.script_info.set_log(self.check_result)
-            return
-
-        await self._mark_run_started()
-        await self.prepare()
+    async def run_account(self) -> None:
         await self.cur_user_item.set_state(status="运行")
         # AttachOnly 兜底关闭的分界（之后才出现的游戏 / 启动器才算本次运行打开的）在开账号句柄时
         # 交给了运行服务（account_open 的 run_started_at）
@@ -619,11 +498,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                         await self._run_pretasks()
                     pretasks_done = True
                 with self._ledger.stage(STAGE_CLIENT):
-                    await self._ensure_desktop_game_started()
-                    device_config = await self._build_device_config(
-                        self.run_plan,
-                        self.interface_model,
-                    )
+                    device_config = await self._prepare_device()
                 result = await self._run_maafw(device_config)
             except Exception as exc:
                 # 怎么走只读判定（run_verdict.judge_attempt），文案与通知照旧在这里发。
@@ -752,68 +627,13 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                             client_reset,
                         ) = await self._reset_client_for_retry(index + 1)
 
-    async def final_task(self) -> None:
-        if self._user_finalized:
-            return
-        self._user_finalized = True
-        self.history.begin_user_history_capture(
-            self.script_info,
-            self.cur_user_item,
-            failed=self.check_result == "Pass"
-            and not self.run_complete
-            and self.run_signal != SERVER_MAINTENANCE
-            and not self.stopped_manually,
-        )
-        # 收尾一开头专项自己写的账号日志（「已手动停止」）先压住，等运行服务在收尾里第一次发日志、或本次
-        # 历史存完再写进日志记录。账号日志是异步写进记录的：原来收尾里在运行积木真去关游戏、停进程之前
-        # 不让出事件循环，这一行要么随那一刻写进去、要么落在历史之后；收尾改调服务以后每次调用都会
-        # 让出，不压住它就总在关游戏之前进历史
-        self._held_publishes = []
-        if self.stopped_manually:
-            self._append_log("已手动停止", warning=True)
-        # 收尾（含脚本后任务）抛出的异常原样交给生命周期桥，由它调一次 on_crash；
-        # 这里再调就会重复记「异常」、重复发错误通知。但历史在下面的 finally 里就存，
-        # 等不到 on_crash：先把这次尝试记成异常再存，on_crash 不再重记。
-        crashed = False
-        try:
-            await self._finalize_user()
-        except Exception as error:
-            crashed = True
-            with suppress(Exception):
-                await self._mark_user_crashed(error)
-            raise
-        finally:
-            try:
-                if not self._history_saved:
-                    await self._save_user_history()
-            finally:
-                self._release_held_publishes()
-                try:
-                    if self.stopped_manually:
-                        # 即使设备关闭或统计中断，也必须把预约交给安全释放检查。
-                        await self._release_project_path()
-                finally:
-                    try:
-                        await asyncio.to_thread(self._history_temp.cleanup)
-                    finally:
-                        # 运行服务的账号句柄在最外层关（总是成功；退出确认等作业还在时延后关）。
-                        # 收尾抛出时生命周期桥接着调 on_crash（停运行前设置、关游戏还要用账号），
-                        # 留到 on_crash 最后关
-                        if crashed:
-                            self._close_account_after_crash = True
-                        else:
-                            await self._close_account()
+    async def _run_after_task(self) -> None:
+        if self.cur_user_config.Info.IfScriptAfterTask:
+            await execute_script_task(
+                self.cur_user_config.Info.ScriptAfterTask, "脚本后任务"
+            )
 
-    async def _finalize_user(self) -> None:
-        if self._user_teardown_pending:
-            self._user_teardown_pending = False
-            # 后脚本可能仍需使用模拟器，必须先完成，再关闭资源与保存历史。
-            if self.cur_user_config.Info.IfScriptAfterTask:
-                await execute_script_task(
-                    self.cur_user_config.Info.ScriptAfterTask, "脚本后任务"
-                )
-        self._release_display_hold()
-        await self._shutdown_runner()
+    async def _settle_user(self) -> None:
         if self.check_result != "Pass":
             if self.maintenance_skipped:
                 # 维护连带跳过：同样是跳过不是失败，代理次数不动；上次状态
@@ -826,11 +646,8 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
                 # 没跑成：统计信息写明原因；代理次数与上次状态不动。
                 await self._save_user_history()
                 await self._push_user_statistics()
-            await self._release_project_path()
             return
 
-        await self._close_emulator()
-        await self._close_game_after_run(failed=not self.run_complete)
         if self.run_complete:
             # 当天第一次成功才扣剩余天数（-1 不限不扣），代理次数加 1；逐条写、逐条提交
             remained_day, proxy_times = success_settlement(
@@ -860,7 +677,6 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         if self.run_complete:
             await self._send_success_notify()
         await self._push_user_statistics()
-        await self._release_project_path()
 
     async def _mark_user_crashed(self, e: Exception) -> None:
         """把这次尝试记成崩溃：账号日志状态写异常原文，history 状态记 error。
@@ -889,78 +705,9 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             )
         except Exception:
             pass
-        try:
-            await self._shutdown_runner()
-            await self._close_emulator()
-            await self._close_game_after_run(failed=True)
-            await self._release_project_path()
-        finally:
-            if self._close_account_after_crash:
-                self._close_account_after_crash = False
-                await self._close_account()
-
-    def _desktop_spec(self, *, for_close: bool = False) -> dict[str, Any]:
-        """桌面游戏启停用到的配置原值（运行服务桌面游戏操作的 ``spec``），每个调用点现取。
-
-        游戏 exe 与启动器来自客户端绑定（``client_executable_path`` / ``client_launcher_path``）：
-        DirectExe 下 MAS 启动它，URL / AttachOnly 下只用来认出游戏。``Game.LaunchMode`` 配置
-        激活后一定有默认值，这里的兜底只是防御性的。
-
-        ``for_close``：收尾关游戏用。读客户端绑定出错不在这里抛，原文记进 spec 交给运行服务，在原来
-        读路径的那一步再报——没开过游戏时根本不读路径，开过的先关进程再报。
-        """
-
-        game_path: Path | None = None
-        launcher_path: Path | None = None
-        game_path_error: Exception | None = None
-        launcher_path_error: Exception | None = None
-        try:
-            raw = str(
-                client_executable_path(self.cur_user_config, device=self.device) or ""
-            ).strip()
-            game_path = Path(raw) if raw else None
-        except Exception as exc:
-            if not for_close:
-                raise
-            game_path_error = exc
-        try:
-            launcher_path = client_launcher_path(
-                self.cur_user_config, device=self.device
-            )
-        except Exception as exc:
-            if not for_close:
-                raise
-            launcher_path_error = exc
-        game = self.script_config.Game
-        return desktop_spec(
-            launch_mode=str(game.LaunchMode or "DirectExe").strip(),
-            game_path=game_path,
-            launcher_path=launcher_path,
-            url=str(game.URL or "").strip(),
-            arguments=game.Arguments,
-            wait_seconds=game.WaitTime,
-            unity_resolution=game_resolution.parse_resolution_option(
-                game.UnityResolution
-            ),
-            close_mode=str(game.CloseMode or "OnFailure").strip(),
-            configured_hwnd=self.script_config.Device.HWnd,
-            game_path_error=game_path_error,
-            launcher_path_error=launcher_path_error,
-        )
-
-    @staticmethod
-    def _thread_client() -> ServiceClient:
-        """给工作线程用的客户端（``for_thread``：解析器在事件循环上取好）；槽没绑时退回经槽取的那个，
-        线程里调用时回 ``service_unavailable``。"""
-
-        client = service_client("运行前检查")
-        try:
-            return client.for_thread()
-        except ServiceUnavailable:
-            return client
 
     def _load_run_state_for_check(
-        self, thread_client: ServiceClient
+        self,
     ) -> tuple[MaaFWInterface, MaaFWRunPlan, MaaFWRunPlan, str | None]:
         interface_model = MaaFWInterfaceService().load(self.project_path)
         base_run_plan = self._build_run_plan(interface_model)
@@ -986,14 +733,9 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             # 在拉起游戏之前就报。
             game_path_error = WIN32_NO_WINDOW_RULES_MESSAGE
         elif run_plan.tasks and run_plan.controllerType == "Win32":
-            # MAS 管不管启动游戏、管的话缺什么配置（运行服务的同步操作 desktop_check，读盘）
-            checked = thread_client.call_sync(
-                RUNNER_DESKTOP_CHECK, desktop_check_request(self._desktop_spec())
+            game_path_error = desktop.check_launch(
+                self.config_view.game_launch_mode(self.script_config), self.device
             )
-            if checked.failed:
-                raise RuntimeError(checked.message)
-            if checked.get("managed"):
-                game_path_error = checked.get("error")
         return interface_model, base_run_plan, run_plan, game_path_error
 
     def _build_run_plan(
@@ -1067,7 +809,8 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         return resolve_run_selection(
             interface_model,
             configured_controller=str(self.script_config.Info.Controller or ""),
-            emulator_selected=self.emulator_manager is not None,
+            emulator_selected=self.device is not None
+            and self.device.control.config.info.type == "emulator",
             configured_resource=str(self.script_config.Info.Resource or ""),
         )
 
@@ -1076,96 +819,66 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         plan: MaaFWRunPlan,
         interface_model: MaaFWInterface,
     ) -> dict[str, Any]:
-        """取脚本配置与模拟器入口，交给运行服务的 ``device_*`` 操作换算成设备配置（字典）。
-
-        这里只做三件事：取配置原值、管 ADB 缓存（``_adb_state``）、在中间调游戏更新与
-        运行前登录钩子。操作回的日志按发生先后写进账号日志；失败按 §2.2 抛同一句话。
-        """
-        runner = service_client("设备配置")
         if plan.controllerType == "Adb":
             state = self._adb_state
-            address, device_info = await self._resolve_adb_address()
-            emulator_id = str(game_target_id(self.cur_user_config) or "")
-            device_uid = game_device_id(self.cur_user_config, device=self.device)
-            # 通用 MaaFW 没有运行前登录钩子，不向 Toolkit 补找 adb。
-            paths = self._dispatched(
-                await runner.call(
-                    RUNNER_DEVICE_ADB_PATH,
-                    device_adb_path_request(
-                        emulator_id=emulator_id,
-                        device_uid=device_uid,
-                        configured_path=self.script_config.Device.AdbPath,
-                        device_title=getattr(device_info, "title", None),
-                        address=address,
-                        host_adb_path=state.adb_path,
-                        ask_toolkit="never",
-                    ),
-                    device=self.device,
+            address, info = await self._resolve_adb_address()
+            control = self.device.control
+            uid = self.device.device_uid
+            if state.adb_path is None:
+                state.adb_path = await dc.resolve_adb_path(
+                    control,
+                    uid,
+                    configured_path=self.script_config.Device.AdbPath,
+                    device_info=info,
+                    log=self._append_log,
                 )
-            )
-            state.adb_path = paths.get("host_adb_path")
-            configured = self._dispatched(
-                await runner.call(
-                    RUNNER_DEVICE_ADB_CONFIG,
-                    device_adb_config_request(
-                        emulator_id=emulator_id,
-                        target_id=emulator_id,
-                        device_uid=device_uid,
-                        address=address,
-                        adb_path=paths.get("adb_path"),
-                        profile=state.profile,
-                        process_id=getattr(device_info, "process_id", None),
-                        process_started_at=getattr(
-                            device_info, "process_started_at", None
-                        ),
-                        configured_screencap_methods=self.script_config.Device.AdbScreencapMethods,
-                        configured_input_methods=self.script_config.Device.AdbInputMethods,
-                    ),
-                    device=self.device,
+            adb_path = state.adb_path
+            if state.profile is None:
+                state.profile = await dc.build_adb_control_profile(
+                    control,
+                    target_id=str(control.config.uid),
+                    device_uid=uid,
+                    log=self._append_log,
                 )
+            capture, inputs = (
+                self.script_config.Device.AdbScreencapMethods,
+                self.script_config.Device.AdbInputMethods,
             )
-            state.profile = dict(configured["profile"])
-            return dict(configured["device_config"])
-
+            return dc.build_adb_device_config(
+                address=address,
+                adb_path=adb_path,
+                profile=state.profile,
+                device_info=info,
+                configured_screencap_methods=capture,
+                configured_input_methods=inputs,
+                ready_timeout=dc.adb_ready_timeout(control),
+            ).model_dump(mode="json")
         if plan.controllerType == "Win32":
             controller = find_controller(interface_model, plan.controllerName)
-            device = self.script_config.Device
-            configured = self._dispatched(
-                await runner.call(
-                    RUNNER_DEVICE_WIN32_CONFIG,
-                    device_win32_config_request(
-                        controller=controller,
-                        configured_hwnd=device.HWnd,
-                        configured_screencap_method=device.Win32ScreencapMethod,
-                        configured_mouse_method=device.Win32MouseMethod,
-                        configured_keyboard_method=device.Win32KeyboardMethod,
-                    ),
-                )
+            capture, mouse, keyboard = (
+                self.script_config.Device.Win32ScreencapMethod,
+                self.script_config.Device.Win32MouseMethod,
+                self.script_config.Device.Win32KeyboardMethod,
             )
-            return dict(configured["device_config"])
-
-        raise RuntimeError(f"当前仅支持 Adb/Win32 controller: {plan.controllerType}")
-
-    def _dispatched(self, reply: Reply) -> Reply:
-        """短操作回的 ``events``（失败时在 ``detail`` 里）按先后写进账号日志；失败按 §2.2 抛同一句话
-        （``ServiceFailure``，``str()`` 是原文）。"""
-
-        events = reply.get("events") if reply.ok else reply.detail.get("events")
-        for event in events or ():
-            if isinstance(event, Mapping):
-                self._on_service_event(event)
-        return reply.expect_ok()
+            hwnd = await dc.resolve_window_handle(
+                controller, self.script_config.Device.HWnd, log=self._append_log
+            )
+            return dc.build_win32_device_config(
+                controller,
+                hwnd,
+                configured_screencap_method=capture,
+                configured_mouse_method=mouse,
+                configured_keyboard_method=keyboard,
+                log=self._append_log,
+            ).model_dump(mode="json")
+        raise RuntimeError(f"不支持的控制器 {plan.controllerType}")
 
     async def _resolve_adb_address(self) -> tuple[str, DeviceInfo | None]:
         state = self._adb_state
         if state.address is not None:
             return state.address, state.device_info
-        if self.emulator_manager is None:
+        if self.device is None or self.device.control.config.info.type != "emulator":
             raise RuntimeError("当前 controller 需要 ADB，请在托管管理页选择模拟器")
-
-        emulator_index = game_device_id(self.cur_user_config, device=self.device)
-        if emulator_index in ("", "-"):
-            raise RuntimeError("当前 controller 需要 ADB，请在托管管理页选择模拟器实例")
 
         package_name = await choose_game_package(
             self.script_config.Game.PackageName, self.run_plan, log=self._append_log
@@ -1173,8 +886,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         self.opened_emulator = True
         # 开模拟器、冷启动游戏时打 launched 点与记时刻、静默时藏窗口（host_client）
         launch = await open_emulator_for_run(
-            self.emulator_manager,
-            emulator_index,
+            self.device,
             package_name,
             silent=bool(Config.setting.Function.IfSilence),
             emit=self._on_service_event,
@@ -1194,10 +906,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
     async def _script_adb_env(self) -> dict[str, str]:
         """脚本专用 adb server 的进程环境（``host_client.script_adb_env``）。"""
 
-        return await script_adb_env(
-            self.emulator_manager,
-            game_device_id(self.cur_user_config, device=self.device),
-        )
+        return await script_adb_env(self.device)
 
     async def _run_maafw(self, device_config: Mapping[str, Any]) -> MaaFWRunResult:
         """取配置、组装入参，交给运行服务的 ``plan_*`` 跑这份计划；事件转成账号日志、运行记录与进度点。
@@ -1249,8 +958,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             redaction_notice=redaction_notice,
             # 同一账号运行里只走一条路：Win32 是桌面游戏刚启动的时刻（运行服务账号里记着），
             # ADB 是随模拟器冷启动的时刻
-            game_start_source="desktop" if win32 else "given",
-            game_started_at=None if win32 else self.game_started_at,
+            game_started_at=self._client_started if win32 else self.game_started_at,
             game_start_disk_quiet=self.game_start_disk_quiet,
             game_wait_seconds=self.script_config.Game.WaitTime,
             # worker 的 import_paths 不传：由运行积木按四个包所在目录补（worker_import_paths）
@@ -1259,8 +967,8 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             extra_env=extra_env,
             # 桌面分身目标由运行服务在这次调用里读（current ContextVar）；ModAVD 给模拟器 id
             avd_emulator_id=(
-                str(game_target_id(self.cur_user_config) or "")
-                if profile is not None and profile.get("emulator_type") == "avd"
+                str(self.device.control.config.uid)
+                if profile is not None and profile.emulator_type == "avd"
                 else None
             ),
         )
@@ -1284,7 +992,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         )
         self._plan_op = operation
         try:
-            reply = await operation.run(request, device=self.device)
+            reply = await operation.run(request)
         finally:
             if self._plan_op is operation:
                 self._plan_op = None
@@ -1315,11 +1023,9 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         self._ledger.mark_stage(stage, ok)
 
     def _require_account(self) -> str:
-        """运行服务的账号句柄（main_task 一开头就开了）；没开成时按提供方没了说那句固定话。"""
-
-        if self._account is None:
-            raise RuntimeError(unavailable_message(RUNNER))
-        return self._account
+        if self.project_lock_key is None:
+            raise RuntimeError("本次执行没有项目预约")
+        return self.project_lock_key
 
     def _run_password_values(self) -> list[str]:
         """本次运行要打码的密码值（``run_redaction.run_secret_values``）：从配置里取出快照原值，
@@ -1345,57 +1051,22 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         return log_redaction_notice(self.interface_model, self._run_password_values())
 
     async def _shutdown_runner(self) -> None:
-        if self._account is not None:
-            # 运行前设置的清理（运行服务 pretask_kill，没有取消点）。被取消时脱手：作业不在本任务里跑，
-            # 先接着做；它带着本轮的进程作用域，停止后作用域收尾时（宿主 force_close 之后）被一起取消
-            reply = await service_client("运行前设置").run(
-                RUNNER_PRETASK_KILL,
-                account_request(self._account),
-                on_event=self._on_service_event,
+        await self._terminate_runner_process()
+        if self.project_lock_key:
+            reply = await service_client("结束执行").call(
+                RUNNER_FINISH, {"reservation_id": self.project_lock_key}
             )
             if reply.failed:
-                logger.warning(f"MFW 运行前设置清理没完成：{reply.message}")
-        await self._terminate_runner_process()
-
-    @staticmethod
-    def _interface_controller(
-        interface: MaaFWInterface | None, name: str | None
-    ) -> Any:
-        """interface 里叫 ``name`` 的控制器；没加载或找不到时 None（运行服务在原来那一步报找不到）。"""
-
-        if interface is None or not name:
-            return None
-        return next((item for item in interface.controller if item.name == name), None)
-
-    def _controller_fields(self) -> dict[str, Any]:
-        """桌面游戏与重跑判定要的控制器：选中的那个（模型）、名字、interface 加载没有。"""
-
-        plan = self.run_plan
-        name = plan.controllerName if plan is not None else None
-        return {
-            "controller": self._interface_controller(self.interface_model, name),
-            "controller_name": name,
-            "interface_loaded": self.interface_model is not None,
-        }
+                logger.warning(reply.message)
 
     async def _pretasks_need_rerun(self, client_reset: bool) -> bool:
-        """重试前要不要再跑一遍已经成功过的运行前设置（运行服务 ``pretask_rerun_check``）。"""
-
-        plan = self.run_plan
-        fields = self._controller_fields()
-        reply = await service_client("运行前设置").call(
-            RUNNER_PRETASK_RERUN_CHECK,
-            pretask_rerun_check_request(
-                has_pretasks=bool(plan.pretasks) if plan is not None else False,
-                client_reset=client_reset,
-                controller_type=plan.controllerType if plan is not None else None,
-                interface_loaded=fields["interface_loaded"],
-                controller_name=fields["controller_name"],
-                controller=fields["controller"],
-                configured_hwnd=self.script_config.Device.HWnd,
-            ),
+        return await dc.pretasks_need_rerun(
+            self.run_plan,
+            self.interface_model,
+            client_reset=client_reset,
+            configured_hwnd=self.script_config.Device.HWnd,
+            log=self._append_log,
         )
-        return bool(self._dispatched(reply).get("rerun"))
 
     async def _run_pretasks(self) -> None:
         """取配置、组装入参，交给运行服务的 ``pretask_*`` 跑这次尝试的运行前设置。"""
@@ -1492,52 +1163,15 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         await self.cur_user_config.commit()
 
     async def _close_emulator(self) -> bool:
-        """关闭由 MAS 启动的模拟器，返回是否关成（本来就没开过算关成）。"""
-
         if not self.opened_emulator:
             return True
-        try:
-            # 失败原因（含超时）记 warning 进 app.log：#708 设成静默的理由「插件清理属
-            # 预期路径」已经不成立（没有插件这一层了）。账号日志不写：重试路径下一轮
-            # MAS 会自己重开模拟器，「请手动关闭」会误导。
-            return await close_emulator(self)
-        finally:
-            self.opened_emulator = False
-            # 地址与雷电 extras 里的 pid 都是随这次启动的，下一轮重开要重新拿
-            self._adb_state.forget_emulator_launch()
-            # 游戏随模拟器一起关了；下一轮重开时按那次拉起重新起算
-            self.game_started_at = None
-            self.game_start_disk_quiet = False
-
-    async def _ensure_desktop_game_started(self) -> None:
-        """Win32 场景下由 MAS 负责启动/激活桌面游戏客户端（运行服务 ``desktop_launch_*``），供后续窗口
-        解析使用。桌面分身目标由运行服务在这次调用里读。"""
-        if self.run_plan is None or self.run_plan.controllerType != "Win32":
-            return
-        fields = self._controller_fields()
-        request = desktop_launch_request(
-            self._require_account(), self._desktop_spec(), fields["controller"]
-        )
-        request["controller_name"] = fields["controller_name"]
-        request["interface_loaded"] = fields["interface_loaded"]
-        reply = await service_client("桌面游戏").run(
-            RUNNER_DESKTOP_LAUNCH,
-            request,
-            on_event=self._on_service_event,
-            on_result=self._take_desktop_state,
-        )
-        if reply.failed:
-            raise reply.failure()
-
-    def _take_desktop_state(self, result: Mapping[str, Any]) -> None:
-        """桌面游戏作业终态里的 ``desktop``（成功在顶层、失败在 ``detail``）：开没开过。"""
-
-        desktop = result.get("desktop")
-        if not isinstance(desktop, Mapping):
-            detail = result.get("detail")
-            desktop = detail.get("desktop") if isinstance(detail, Mapping) else None
-        if isinstance(desktop, Mapping):
-            self._desktop_opened = bool(desktop.get("opened"))
+        # 关闭失败保留责任，账号收尾仍需清理。
+        await self.device.close()
+        self.opened_emulator = False
+        self._adb_state.forget_emulator_launch()
+        self.game_started_at = None
+        self.game_start_disk_quiet = False
+        return True
 
     def _attempt_limit(self) -> int:
         """本账号这次运行最多跑几次：``Run.RunTimesLimit``，加上清理残留后额外的重跑。"""
@@ -1556,6 +1190,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         try:
             reply = await operation.run(
                 repair_request(
+                    reservation_id=self._require_account(),
                     script_id=str(self.script_info.script_id),
                     script_name=str(self.script_info.name or ""),
                     record=record_payload(
@@ -1740,61 +1375,6 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             return SIGNAL_USER_MESSAGES.get(self.run_signal, self.run_signal)
         return None
 
-    async def _quit_game(self, request: dict[str, Any]) -> Reply:
-        """运行服务的 ``desktop_quit_*``（没有取消点）。被取消时脱手：作业不在本任务里跑，先接着关游戏、
-        恢复分辨率；它带着本轮的进程作用域，停止后作用域收尾时（宿主 force_close 之后）被一起取消。
-
-        失败（读不出客户端路径的原文、关游戏时出错）按 §2.2 抛同一句话；开没开过照结果更新。
-        """
-
-        reply = await service_client("桌面游戏").run(
-            RUNNER_DESKTOP_QUIT,
-            request,
-            on_event=self._on_service_event,
-            on_result=self._take_desktop_state,
-        )
-        if reply.failed:
-            raise RuntimeError(reply.message)
-        return reply
-
-    async def _close_game(self) -> bool:
-        """关闭由 MAS 启动的游戏，返回是否关成（本来就没开过算关成）；运行服务 ``desktop_quit``
-        （``retry``）。"""
-
-        if self._account is None:
-            return True
-        reply = await self._quit_game(
-            desktop_quit_request(
-                self._account, self._desktop_spec(for_close=True), mode="retry"
-            )
-        )
-        return bool(reply.get("closed"))
-
-    async def _close_game_after_run(self, *, failed: bool) -> None:
-        """最终收尾关游戏：MAS 启动的照常关，AttachOnly 再按 ``Game.CloseMode`` 兜底（运行服务
-        ``desktop_quit``，``final``）。
-
-        ``failed`` 为真表示本次运行没正常完成（失败、超时、停止、``on_crash``）。重试之间
-        走的是 ``_restart_client_before_retry``，不经这里，AttachOnly 下不关。桌面分身目标由运行
-        服务在这次调用里读。
-        """
-
-        if self._account is None:
-            return
-        plan = self.run_plan
-        fields = self._controller_fields()
-        request = desktop_quit_request(
-            self._account,
-            self._desktop_spec(for_close=True),
-            mode="final",
-            controller=fields["controller"],
-            controller_type=plan.controllerType if plan is not None else None,
-            failed=failed,
-        )
-        request["controller_name"] = fields["controller_name"]
-        request["interface_loaded"] = fields["interface_loaded"]
-        await self._quit_game(request)
-
     async def _try_enter_project_path(self) -> str | None:
         """拿本账号的项目预约（项目服务 ``run_reserve``）。拿到返回 None；被占着时返回原因
         （``updating``：项目正在更新；``occupied``：别的预约占着）。"""
@@ -1807,7 +1387,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             raise RuntimeError(reply.message)
         if reply.skipped:
             return reply.reason or "occupied"
-        self.project_lock_key = str(reply["key"])
+        self.project_lock_key = str(reply["reservation_id"])
         return None
 
     async def _project_context(self) -> Reply:
@@ -1824,22 +1404,13 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         return reply
 
     async def _release_project_path(self) -> None:
-        """交回本账号的项目预约（共用库 ``release_run_reservation``）：停止时等作用域收尾、
-        运行前设置的进程确认退出（运行服务 ``pretask_exit_watch``）、资源包核对做完（项目服务
-        ``run_release`` 等修复作业）再放。"""
-
-        if self.project_lock_key is None:
-            return
-        key, self.project_lock_key = self.project_lock_key, None
-        repair, self._repair_op = self._repair_op, None
-        await release_run_reservation(
-            service_client("交回预约"),
-            key,
-            scope=current_process_scope.get(),
-            account=self._account,
-            repair=repair,
-            on_repair_event=self._on_service_event,
-        )
+        token, self.project_lock_key = self.project_lock_key, None
+        if token:
+            result = await service_client("释放项目预约").call(
+                PROJECT_RUN_RELEASE, {"reservation_id": token}
+            )
+            if result.failed:
+                raise RuntimeError(result.message)
 
     def _ensure_display_hold(self) -> None:
         """没有生效中的「保持显示开启」请求就再请求一份。
@@ -1896,7 +1467,7 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
     def _release_held_publishes(self) -> None:
         held, self._held_publishes = self._held_publishes, None
         for publish in held or ():
-            self.callbacks.submit(publish())
+            self.publish(publish())
 
     async def _save_user_history_records(self) -> None:
         if self._history_saved:
@@ -1945,12 +1516,11 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
             )
             records.append(record)
         if records:
-            await self.history.save_user_history(
-                records,
-                script=self.script_info,
-                user=self.cur_user_item,
-                log_warning=partial(self._append_log, warning=True),
-            )
+            if is_worker():
+                for item in records:
+                    item.attachments.clear()
+            self._replay.attach(records)
+            await save_history(records)
 
     def _record_attempt(
         self,
@@ -2131,4 +1701,4 @@ class MaaFWPluginAutoProxyTask(TaskExecuteBase):
         if self._held_publishes is not None:
             self._held_publishes.append(publish)
             return
-        self.callbacks.submit(publish())
+        self.publish(publish())

@@ -419,22 +419,10 @@ function importShell() {
               group="Game"
               field="LaunchMode"
               kind="select"
-              :choices="['DirectExe', 'URL', 'AttachOnly']"
+              :choices="['DirectExe', 'AttachOnly']"
             />
           </a-col>
-          <a-col :xs="24" :md="12">
-            <ConfigField :panel="panel" group="Game" field="LaunchPath" kind="file" />
-          </a-col>
-          <a-col v-if="config.Game?.LaunchMode === 'DirectExe'" :xs="24" :md="12">
-            <ConfigField :panel="panel" group="Game" field="Arguments" />
-          </a-col>
-          <a-col v-if="config.Game?.LaunchMode === 'URL'" :xs="24" :md="12">
-            <ConfigField :panel="panel" group="Game" field="URL" />
-          </a-col>
           <template v-if="config.Game?.LaunchMode === 'AttachOnly'">
-            <a-col :xs="24" :md="12">
-              <ConfigField :panel="panel" group="Game" field="LauncherPath" kind="file" />
-            </a-col>
             <a-col :xs="24" :md="12">
               <ConfigField
                 :panel="panel"

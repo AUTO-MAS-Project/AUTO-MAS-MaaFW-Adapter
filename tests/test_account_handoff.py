@@ -1,33 +1,34 @@
-"""只有轮到时仍为同一可运行账号，才可占用设备和执行任务。"""
+"""沿用真实 L3 锁、资源派发与 L4 构造，只替换外部执行。"""
 
 import asyncio
-from datetime import datetime
+import weakref
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-from app.config import ConfigCollection, DeletedNodeError
-from auto_mas_core.devices import task as devices
+from app.config import ConfigCollection
+from app.task import user_expander
 from auto_mas_core.host.models_task import TaskItem, TaskScriptItem, TaskUserItem
-from auto_mas_core.utils import UTC4
-from maafw_adapter_kit.project_texts import SKIP_OCCUPIED
+from maafw_interface.host.project_texts import SKIP_OCCUPIED
 
-from maafw_adapter import manager
 from maafw_adapter.config import MaaFWUserConfig
 from maafw_adapter.expander import MaaFWExpander
 
 
-def _account(name):
-    return SimpleNamespace(
-        Info=SimpleNamespace(Name=name, Status=True, RemainedDay=1),
-        game=SimpleNamespace(game_id="-"),
-        try_lock_x=AsyncMock(return_value=object()),
-        unlock=AsyncMock(),
-    )
+async def accounts():
+    users = ConfigCollection.build(MaaFWUserConfig)
+    await users.activate()
+    for name in "ABC":
+        users.add(
+            MaaFWUserConfig,
+            payload={"Info": {"Name": name, "Status": True, "RemainedDay": 1}},
+        )
+    await users.commit()
+    return users
 
 
-async def _prepare_manager(monkeypatch, users):
+async def prepare(monkeypatch, users):
     task = TaskItem.build()
     await task.activate()
     uid = task.scripts.add(
@@ -35,7 +36,6 @@ async def _prepare_manager(monkeypatch, users):
     )
     await task.scripts.commit()
     script = task.scripts[uid]
-    # 按 L1 受理顺序发布固定的用户运行节点。之后不能重建名单来模拟准入。
     await script.set_users(
         [
             TaskUserItem(
@@ -46,257 +46,190 @@ async def _prepare_manager(monkeypatch, users):
             for key in users.keys()
         ]
     )
+    for item, entry in zip(script.user_list, users.values(), strict=True):
+        item._config_ref = weakref.ref(entry)
     config = SimpleNamespace(
+        users=users,
+        UserData=users,
         Run=SimpleNamespace(ProxyTimesLimit=0),
-        UserData=SimpleNamespace(get=lambda key: users.get(UUID(key))),
+        commit=AsyncMock(),
     )
-    expander = MaaFWExpander(script, config)
-    run = manager.MaaFWEmbeddedManager(script, expander=expander)
-    run.script_config = config
-    run.user_config = users
-    run._snapshot_runnable_users()
-    run.check = AsyncMock(return_value="Pass")
-    run._resolve_auto_update_mode = AsyncMock(return_value="Off")
-    run._record_project_run = AsyncMock()
-    run._runtime_pool_route = AsyncMock()
-    run._finalize_inner_task = AsyncMock()
-    run.final_task = AsyncMock()
+    run = MaaFWExpander(script, config)
+
+    run._check = AsyncMock(return_value="Pass")
+    run.before_run = AsyncMock()
+    run._runtime = SimpleNamespace(root=None, pool_id="test")
+    run._settle = AsyncMock()
+    run.limit_reached = Mock(return_value=False)
+    run.archive_user = Mock()
     acquire = AsyncMock(return_value=(None, None))
-    archive = Mock()
-    monkeypatch.setattr(devices, "acquire_configured_device", acquire)
-    monkeypatch.setattr(manager, "archive_native_backup", Mock())
-    monkeypatch.setattr(manager, "archive_mas_runtime_backup", archive)
-    monkeypatch.setattr(manager, "read_overlay_values", lambda _: {})
-    return run, acquire, archive
+    monkeypatch.setattr(user_expander, "acquire_configured_device", acquire)
+    observed = []
+
+    async def spawn(worker):
+        assert worker.user_config.is_locked
+        assert worker.cur_user_item is worker.user_info
+        assert worker.cur_user_config is worker.user_config
+        observed.append(worker.user_info.name)
+        worker.check_account = AsyncMock(return_value="Pass")
+        await worker.check()
+        worker._history_temp.cleanup()
+        await worker.user_info.set_state(status="完成")
+
+    run.spawn = spawn
+    return run, acquire, observed
 
 
 @pytest.mark.asyncio
 async def test_busy_project_keeps_unstarted_accounts_skipped(monkeypatch):
-    users = {uuid4(): _account("A")}
-    run, acquire, _ = await _prepare_manager(monkeypatch, users)
-    del run.final_task
-    run.check = AsyncMock(return_value=SKIP_OCCUPIED)
-    run.send_notice = AsyncMock()
-    try:
-        await run.main_task()
-        await run.final_task()
-    finally:
-        await run.callbacks.close()
-    assert run.script_info.log == SKIP_OCCUPIED
+    from auto_mas_core.host.core import Publisher
+
+    send = AsyncMock()
+    monkeypatch.setattr(Publisher, "send", send)
+    run, acquire, _ = await prepare(monkeypatch, await accounts())
+    run._check.return_value = SKIP_OCCUPIED
+    await run.main_task()
+    await run.final_task()
     assert run.script_info.status == "跳过"
-    assert [item.status for item in run.script_info.user_list] == ["跳过"]
+    assert all(item.status == "跳过" for item in run.script_info.user_list)
+    assert any(
+        call.kwargs.get("data")
+        and getattr(call.kwargs["data"], "message", None) == SKIP_OCCUPIED
+        for call in send.await_args_list
+    )
     assert run.script_info._plugin_has_admitted_user is None
-    run.send_notice.assert_awaited_once_with(level="warning", message=SKIP_OCCUPIED)
     acquire.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_failed_preparation_leaves_admission_to_host(monkeypatch):
-    run, acquire, _ = await _prepare_manager(monkeypatch, {uuid4(): _account("A")})
-    run._record_project_run = AsyncMock(side_effect=RuntimeError("准备失败"))
-    try:
-        with pytest.raises(RuntimeError, match="准备失败"):
-            await run.main_task()
-    finally:
-        await run.callbacks.close()
+    run, acquire, _ = await prepare(monkeypatch, await accounts())
+    run.before_run.side_effect = RuntimeError("准备失败")
+    with pytest.raises(RuntimeError, match="准备失败"):
+        await run.main_task()
     assert run.script_info._plugin_has_admitted_user is None
     acquire.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_dispatch_preserves_host_snapshot_and_skips_initially_disabled(
-    monkeypatch,
-):
-    users = {uuid4(): _account(name) for name in "ABC"}
-    a, b, c = users
-    users[b].Info.Status = False
-    run, acquire, _ = await _prepare_manager(monkeypatch, users)
-    script = run.script_info
-    snapshot = tuple(script.user_list)
-    # 受理后新增、重排或重新启用账号，不能改变已派发的本轮名单。
-    users[b].Info.Status = True
-    users[a] = users.pop(a)
-    users[uuid4()] = _account("D")
-    observed = []
-
-    async def execute():
-        item = script.user_list[script.current_index]
-        observed.append(item.info.params["profile"])
-        await item.set_state(status="完成")
-
-    run._build_inner_task = lambda route: SimpleNamespace(main_task=execute)
-    try:
-        await run.main_task()
-    finally:
-        await run.callbacks.close()
-    assert observed == [str(a), str(c)]
-    assert [item.status for item in script.user_list] == ["完成", "跳过", "完成"]
-    assert all(
-        before is after
-        for before, after in zip(snapshot, script.user_list, strict=True)
-    )
-    assert [call.args[0] for call in acquire.await_args_list] == [users[a], users[c]]
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["delete", "replace", "disable", "expire"])
-@pytest.mark.parametrize("when", ["after_check", "during_a", "waiting", "locked"])
-async def test_changed_account_skipped_without_affecting_next(
-    monkeypatch, change, when
-):
-    users = {uuid4(): _account(name) for name in "ABC"}
-    a, b, c = users
+@pytest.mark.parametrize(
+    "when", ["initial", "after_check", "during_a", "waiting", "locked"]
+)
+async def test_recheck_while_dispatching(monkeypatch, change, when):
+    users = await accounts()
+    a, b, c = users.keys()
     original = users[b]
-    run, acquire, archive = await _prepare_manager(monkeypatch, users)
-    script = run.script_info
-    ran = []
-    admissions = []
+    run, acquire, observed = await prepare(monkeypatch, users)
+    snapshot = tuple(run.script_info.user_list)
+    lookup = users.get
+    replacement = (await accounts()).values()
+    changed = False
 
-    async def acquire_device(*args, **kwargs):
-        admissions.append(script._plugin_has_admitted_user)
-        return None, None
-
-    acquire.side_effect = acquire_device
-
-    def invalidate():
-        if change == "delete":
-            del users[b]
-        elif change == "replace":
-            users[b] = _account("B")
-        elif change == "disable":
+    async def mutate(*_):
+        nonlocal changed
+        changed = True
+        if change == "disable":
             original.Info.Status = False
-        else:
+        if change == "expire":
             original.Info.RemainedDay = 0
+        await original.commit()
 
-    async def execute():
-        item = script.user_list[script.current_index]
-        ran.append(item.name)
-        if item.name == "A" and when == "during_a":
-            invalidate()
-        await item.set_state(status="完成")
+    def find(key):
+        if changed and str(key) == str(b):
+            if change == "delete":
+                return None
+            if change == "replace":
+                return next(iter(replacement))
+        return lookup(key)
 
-    run._build_inner_task = lambda route: SimpleNamespace(main_task=execute)
+    run.user_collection = lambda script: SimpleNamespace(get=find)
+    if when == "initial":
+        await mutate()
     if when == "after_check":
-        invalidate()
-    elif when == "waiting":
-        # 首次取锁未成功，在一次重试间隔内发生变更。
-        original.try_lock_x.side_effect = [None, object()]
+        run.before_run.side_effect = mutate
+    if when == "during_a":
+        spawn = run.spawn
+
+        async def change_after_account(worker):
+            await spawn(worker)
+            if worker.user_info.name == "A":
+                await mutate()
+
+        run.spawn = change_after_account
+    lock = type(original).try_lock_x
+
+    async def attempt(owner, **kwargs):
+        first = owner is original and not changed and when in ("waiting", "locked")
+        if first and when == "waiting":
+            await mutate()
+            return None
+        ticket = await lock(owner, **kwargs)
+        if first:
+            await mutate()
+        return ticket
+
+    monkeypatch.setattr(type(original), "try_lock_x", attempt)
+    if when == "waiting":
+        from app.core.task_manager import TaskManager
+
         monkeypatch.setattr(
-            manager,
+            TaskManager, "describe_lock_holders", lambda *a, **kw: "test"
+        )
+        monkeypatch.setattr(
+            user_expander,
             "asyncio",
             SimpleNamespace(
-                sleep=AsyncMock(side_effect=lambda _: invalidate()),
+                sleep=AsyncMock(),
+                create_task=asyncio.create_task,
                 CancelledError=asyncio.CancelledError,
             ),
         )
-    elif when == "locked":
-        # 已发出的锁票仍属旧对象，变更恰好发生在取锁返回之前。
-        def grant(**kwargs):
-            invalidate()
-            return original.try_lock_x.return_value
-
-        original.try_lock_x.side_effect = grant
-
-    try:
-        await run.main_task()
-    finally:
-        await run.callbacks.close()
-    assert ran == ["A", "C"]
-    assert admissions == [True, True]
-    assert script._plugin_has_admitted_user is True
-    assert [item.status for item in script.user_list] == ["完成", "跳过", "完成"]
-    assert [call.args[0] for call in acquire.await_args_list] == [users[a], users[c]]
-    assert [call.args[1] for call in archive.call_args_list] == [str(a), str(c)]
-    assert original.try_lock_x.await_count == int(when in {"waiting", "locked"})
-    if when == "locked":
-        original.unlock.assert_awaited_once_with(original.try_lock_x.return_value)
-    else:
-        original.unlock.assert_not_awaited()
-    for owner in (users[a], users[c]):
-        owner.unlock.assert_awaited_once_with(owner.try_lock_x.return_value)
+    await run.main_task()
+    assert observed == ["A", "C"]
+    assert all(x is y for x, y in zip(run.script_info.user_list, snapshot, strict=True))
+    assert [c.args[0].uid for c in acquire.await_args_list] == [a, c]
+    assert [c.args[0].uid for c in run.archive_user.call_args_list] == [a, c]
+    assert run.script_info._plugin_has_admitted_user is True
+    assert not any(u.is_locked for u in users.values())
+    expected = "异常" if change in ("delete", "replace") else "跳过"
+    assert [u.status for u in snapshot] == ["完成", expected, "完成"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("when", ["after_check", "after_listing"])
-async def test_soft_deleted_user_is_not_read_for_display_or_quota(monkeypatch, when):
-    # A 已用完额度，让 all() 必须继续检查后续账号，不能因第一项为假而漏测。
-    users = ConfigCollection.build(MaaFWUserConfig)
-    await users.activate()
-    date = datetime(2026, 1, 2, tzinfo=UTC4)
-    monkeypatch.setattr(manager, "proxy_today", lambda: date.strftime("%Y-%m-%d"))
-    for name in "ABC":
-        users.add(
-            MaaFWUserConfig,
-            payload={
-                "Info": {"Name": name, "Status": True, "RemainedDay": 1},
-                "Data": {"LastProxyDate": date, "ProxyTimes": int(name == "A")},
-                "game": {"game_id": "-"},
-            },
-        )
-    await users.commit()
+async def test_soft_deleted_user_not_read(monkeypatch, when):
+    users = await accounts()
     a, b, c = users.keys()
-    removed = users[b]
-    run, acquire, archive = await _prepare_manager(monkeypatch, users)
-    run.script_config.Run.ProxyTimesLimit = 1
+    deleted = users[b]
+    run, acquire, observed = await prepare(monkeypatch, users)
 
-    async def delete_b():
-        users.remove(b)
-        await users.commit()
-        assert removed.deleted
-        with pytest.raises(DeletedNodeError):
-            _ = removed.Info.Name
-        return "Off"
+    async def remove(*_):
+        if b in users:
+            users.remove(b)
+            await users.commit()
 
-    async def execute():
-        item = run.script_info.user_list[run.script_info.current_index]
-        await item.set_state(status="完成")
-
-    run._build_inner_task = lambda route: SimpleNamespace(main_task=execute)
-    try:
-        if when == "after_check":
-            await delete_b()
-        else:
-            run._resolve_auto_update_mode = delete_b
-        await run.main_task()
-    finally:
-        await run.callbacks.close()
-    assert run.script_info._plugin_has_admitted_user is True
-    assert [(item.name, item.status) for item in run.script_info.user_list] == [
-        ("A", "完成"),
-        ("B", "跳过"),
-        ("C", "完成"),
-    ]
-    assert [call.args[0].uid for call in acquire.await_args_list] == [a, c]
-    assert [call.args[1] for call in archive.call_args_list] == [str(a), str(c)]
-    assert not users[a].is_locked and not users[c].is_locked
+    if when == "after_check":
+        run._check.side_effect = lambda: "Pass"
+        await remove()
+    else:
+        run.before_run.side_effect = remove
+    await run.main_task()
+    assert deleted.deleted
+    assert observed == ["A", "C"]
+    assert [x.args[0].uid for x in acquire.await_args_list] == [a, c]
+    assert all(call.args[0] is not deleted for call in run.limit_reached.call_args_list)
+    assert all(call.args[0] is not deleted for call in run.archive_user.call_args_list)
 
 
 @pytest.mark.asyncio
-async def test_displayed_users_do_not_count_as_admitted_when_all_invalid(monkeypatch):
-    users = {uuid4(): _account(name) for name in "ABC"}
-    a, b, c = users
-    run, acquire, archive = await _prepare_manager(monkeypatch, users)
-    script = run.script_info
-
-    async def invalidate_after_listing():
-        assert [item.name for item in script.user_list] == ["A", "B", "C"]
-        assert script._plugin_has_admitted_user is None
-        del users[a]
-        users[b].Info.Status = False
-        return "Off"
-
-    def expire_while_locking(**kwargs):
-        users[c].Info.RemainedDay = 0
-        return users[c].try_lock_x.return_value
-
-    run._resolve_auto_update_mode = invalidate_after_listing
-    users[c].try_lock_x.side_effect = expire_while_locking
-    try:
-        await run.main_task()
-    finally:
-        await run.callbacks.close()
-    assert [item.status for item in script.user_list] == ["跳过"] * 3
-    assert script._plugin_has_admitted_user is False
-    users[c].unlock.assert_awaited_once_with(users[c].try_lock_x.return_value)
+async def test_no_admission(monkeypatch):
+    users = await accounts()
+    run, acquire, observed = await prepare(monkeypatch, users)
+    for owner in users.values():
+        owner.Info.Status = False
+        await owner.commit()
+    await run.main_task()
+    assert not observed and run.script_info._plugin_has_admitted_user is False
+    run.before_run.assert_not_awaited()
     acquire.assert_not_awaited()
-    archive.assert_not_called()

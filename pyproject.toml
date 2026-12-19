@@ -15,16 +15,12 @@ keywords = [
   "auto-mas-plugin",
   "auto-mas-id:maafw_adapter",
 ]
-# 直接导入两块库与专项共用库，写次版本上限；三块服务插件（agent 环境、运行、项目更新）只经服务调用、不导入它们的模块，只写下限。
+# 直接导入 interface 库。运行、更新和环境管理只通过项目服务调用。
 # 原生面板使用 beta.2 宿主注入的 usePanel。
 dependencies = [
-  "auto-mas-core==5.10.0b2.dev4",
-  "auto-mas-maafw-interface>=0.3.2,<0.4",
-  "auto-mas-maafw-native>=0.3.1,<0.4",
-  "auto-mas-maafw-adapter-kit>=0.4.0,<0.5",
-  "auto-mas-maafw-agent-env>=0.4.0,<0.5",
-  "auto-mas-maafw-runner>=0.4.0,<0.5",
-  "auto-mas-maafw-project-update>=0.4.0,<0.5",
+  "auto-mas-core==5.10.0b2.dev6",
+  "auto-mas-maafw-interface==0.5.0",
+  "auto-mas-maafw-project-update==0.5.0",
 ]
 
 [project.urls]
@@ -38,7 +34,7 @@ Issues = "https://github.com/AUTO-MAS-Project/auto-mas-plugin-script-maafw/issue
 where = ["src"]
 
 [tool.setuptools.package-data]
-maafw_adapter = ["py.typed", "ui/*", "ui/**/*", "i18n/*.json", "auto_mas_icon.png", "issue-report.json"]
+maafw_adapter = ["py.typed", "services.json", "ui/*", "ui/**/*", "i18n/*.json", "auto_mas_icon.png", "issue-report.json"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -51,6 +47,13 @@ target-version = "py312"
 select = ["E4", "E7", "E9", "F", "I"]
 ignore = ["F403", "F405"]
 
+# 宿主生成的服务声明由 plugin_contracts.py check 逐字核对。
+[tool.ruff.lint.per-file-ignores]
+"src/maafw_adapter/api.pyi" = ["I001", "F401"]
+
+[tool.ruff.format]
+exclude = ["src/maafw_adapter/api.pyi"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["maafw_adapter"]
-known-third-party = ["app", "auto_mas_core", "maafw_interface", "maafw_native", "maafw_adapter_kit", "maafw_agent_env", "maafw_runner", "maafw_project_update"]
+known-third-party = ["app", "auto_mas_core", "maafw_interface", "maafw_interface.native", "maafw_interface.host", "maafw_project_update.environment", "maafw_project_update.execution", "maafw_project_update"]

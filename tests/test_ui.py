@@ -21,12 +21,16 @@ from app.plugin.http import HttpRegistry
 from app.plugin.types import PluginState
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from maafw_adapter_kit.services import PROJECT_MANAGED_FIND, PROJECT_VIEW_ENSURE, Reply
-from maafw_adapter_kit.snapshot_privacy import (
+from maafw_interface.host.services import (
+    PROJECT_MANAGED_FIND,
+    PROJECT_VIEW_ENSURE,
+    Reply,
+)
+from maafw_interface.host.snapshot_privacy import (
     masked_global_inputs,
     public_queue_snapshot,
 )
-from maafw_native.layout import view_dir
+from maafw_interface.native.layout import view_dir
 
 import maafw_adapter
 from maafw_adapter import panel_api, shell_api

@@ -18,35 +18,15 @@
 
 #   Contact: DLmaster_361@163.com
 
-"""通用 MFW 调三块服务插件（运行、agent 环境、项目 / 项目更新）的入口。
+"""通过当前专项绑定的解析器调用 MaaFW 基础服务。"""
 
-:data:`SLOT` 是本包模块级的服务槽：插件 ``on_enable`` 绑宿主给的解析器、``on_disable`` 解；管理器、
-账号流程、外壳手里没有插件实例，经 :func:`client` 从槽里现取服务。:data:`REQUIRES` 是插件的
-``requires``（共用库的操作名常量拼成，MFW 服务化实施方案附录 D：专项共用操作及外壳导入操作）。
-
-本模块只导入专项共用库，不导入三块服务插件（规则 L）。
-"""
-
-from maafw_adapter_kit.services import (
-    ADAPTER_SERVICE_REQUIRES,
-    SHELL_IMPORT_OPS,
-    ServiceClient,
-    ServiceSlot,
-)
+from maafw_interface.host.services import ServiceClient, ServiceSlot
 
 PLUGIN_ID = "maafw_adapter"
-
-#: 本插件的服务槽（插件启用时绑、停用时解）。
 SLOT = ServiceSlot(PLUGIN_ID)
-
-#: 插件 ``requires``：三个专项共用的操作名，加通用 MFW 外壳导入要的 4 个。
-REQUIRES = (*ADAPTER_SERVICE_REQUIRES, *SHELL_IMPORT_OPS)
 
 
 def client(caller: str = "") -> ServiceClient:
     """经 :data:`SLOT` 调服务的客户端（每次调用都现取服务）；``caller`` 只进后端 debug 日志。"""
 
     return ServiceClient(SLOT, caller=caller)
-
-
-__all__ = ["PLUGIN_ID", "REQUIRES", "SLOT", "client"]

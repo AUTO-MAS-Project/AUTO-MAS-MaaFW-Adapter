@@ -35,19 +35,19 @@ def execution_session_check(
     script: Any, context: ExecutionSessionCheckContext
 ) -> ExecutionSessionProbe:
     """同步取得当前配置，宿主可将项目视图读取推迟到工作线程。"""
-    from auto_mas_core.host.task_game import game_is_emulator
+    from maafw_interface.host.device_state import prefers_adb
     from maafw_interface.interface.loader import load_interface_model_cached
+    from maafw_interface.native.layout import view_dir
     from maafw_interface.runner.run_plan import (
-        _select_controller,
         resolve_run_selection,
+        select_controller,
     )
-    from maafw_native.layout import view_dir
 
     del context
     script_id = str(script.uid)
     controller = str(script.Info.Controller)
     resource = str(script.Info.Resource)
-    emulator_selected = game_is_emulator(script)
+    emulator_selected = prefers_adb(script)
 
     def probe() -> ExecutionSessionCheckReason | None:
         try:
@@ -61,7 +61,7 @@ def execution_session_check(
                 emulator_selected=emulator_selected,
                 configured_resource=resource,
             )
-            if _select_controller(interface, name).type == "Win32":
+            if select_controller(interface, name).type == "Win32":
                 return None
         except (OSError, ValueError):
             # 未导入或无法解析的项目不能派到非主会话。

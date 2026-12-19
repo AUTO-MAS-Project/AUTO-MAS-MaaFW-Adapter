@@ -25,6 +25,11 @@ const props = defineProps<{
 const { panel } = props
 const { run, disabled, working } = useOperationFeedback()
 const t = panelTranslator(panel)
+const replayHint = computed(() =>
+  panel.groups.value.find(group => group.name === 'Run')?.hints.find(
+    hint => hint.field === 'failure_replay_enabled'
+  )
+)
 
 const taskOptions = computed(() => buildPeriodTaskOptions(props.preview?.tasks ?? []))
 const taskNames = computed(() => new Set(taskOptions.value.map(option => option.value)))
@@ -172,6 +177,15 @@ function saveLimitModal() {
         </a-form-item>
       </a-col>
     </a-row>
+    <ConfigField
+      v-if="replayHint"
+      :panel="panel"
+      group="Run"
+      field="failure_replay_enabled"
+      kind="toggle"
+      :hint="t('failureReplayHint')"
+      :readonly="!replayHint.editable"
+    />
   </SectionCard>
 
   <a-modal

@@ -15,6 +15,7 @@ const props = defineProps<{
   kind?: 'file' | 'number' | 'select' | 'toggle'
   choices?: string[]
   hint?: string
+  readonly?: boolean
   placeholder?: string
   min?: number
   max?: number
@@ -75,7 +76,7 @@ function pick() {
     :title="t(field)"
     :description="hint"
     :checked="currentValue === true"
-    :disabled="disabled"
+    :disabled="disabled || props.readonly"
     @change="(checked: boolean) => save(checked)"
   />
   <a-form-item

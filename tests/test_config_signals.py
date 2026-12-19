@@ -16,14 +16,14 @@ from app.core import Plugin as HostPlugin
 from app.plugin.calls import CallGate
 from app.plugin.services import ServiceRegistry
 from app.plugin.types import LifecycleContext, PluginState
-from maafw_adapter_kit import default_snapshot
-from maafw_adapter_kit.config_signals import bind_config_signals
-from maafw_adapter_kit.default_snapshot import is_empty_task_snapshot
-from maafw_adapter_kit.services import (
+from maafw_interface.host import default_snapshot
+from maafw_interface.host.config_signals import bind_config_signals
+from maafw_interface.host.default_snapshot import is_empty_task_snapshot
+from maafw_interface.host.services import (
     PROJECT_SCRIPT_CLONED,
     PROJECT_SCRIPT_REMOVED,
 )
-from maafw_native.layout import view_dir
+from maafw_interface.native.layout import view_dir
 from maafw_project_update.api import embedded
 from maafw_project_update.host import owners
 from maafw_project_update.plugin import NO_CLEANUP_ENV
@@ -45,7 +45,7 @@ async def test_execution_session_follows_project_controller(
 ):
     from auto_mas_core.adapters.script import ExecutionSessionCheckContext
     from auto_mas_core.execution_session import ExecutionSessionSpec
-    from maafw_native.layout import view_dir
+    from maafw_interface.native.layout import view_dir
 
     monkeypatch.chdir(tmp_path)
     await mount_frontend(monkeypatch)
