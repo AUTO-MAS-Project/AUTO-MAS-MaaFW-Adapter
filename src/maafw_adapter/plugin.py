@@ -24,7 +24,7 @@
 ``execution_session_check`` 按托管当前配置判定执行会话能力。
 
 规则 L：本包任何位置（含函数体内）都不导入别的插件包（三块服务插件、M9A、MSS）；要它们做的
-事一律经服务调（``services.client``）。专项共用库 ``maafw_adapter_kit`` 与两块库不是插件。
+事一律经服务调（``services.client``）。专项共用库 ``maafw_interface.host`` 与两块库不是插件。
 """
 
 from asyncio import to_thread
@@ -33,8 +33,11 @@ from typing import Any
 
 from auto_mas_core import Config, ScriptAdapterPlugin, ScriptTypeDecl, TaskMode
 from fastapi import APIRouter
-from maafw_adapter_kit.config_signals import bind_config_signals, require_config_signals
-from maafw_adapter_kit.owner_entry import (
+from maafw_interface.host.config_signals import (
+    bind_config_signals,
+    require_config_signals,
+)
+from maafw_interface.host.owner_entry import (
     ConfigOwner,
     OwnerServiceMixin,
     owner_provides,
@@ -50,7 +53,7 @@ from .config import MaaFWConfig, MaaFWUserConfig
 from .expander import MaaFWExpander, prefetch_check
 from .panel_api import router as panel_router
 from .restore import RESTORE_POOLS
-from .services import PLUGIN_ID, REQUIRES, SLOT, client
+from .services import PLUGIN_ID, SLOT, client
 
 # 同一个开发版 SDK 号码同时出现在让位前后的宿主。仍内置 MFW 的宿主上不加载。
 _builtin = (
@@ -77,7 +80,29 @@ router.include_router(panel_router, include_in_schema=False)
 
 class Plugin(OwnerServiceMixin, ScriptAdapterPlugin):
     script_type_key = "MaaFW"
-    requires = REQUIRES
+    wants = ("obs.save_replay",)
+    requires = (
+        "maafw.project.v2.find",
+        "maafw.project.v2.context",
+        "maafw.project.v2.open",
+        "maafw.project.v2.reserve",
+        "maafw.project.v2.release",
+        "maafw.project.v2.ensure_view",
+        "maafw.project.v2.cloned",
+        "maafw.project.v2.removed",
+        "maafw.project.v2.confirm",
+        "maafw.project.v2.repair",
+        "maafw.project.v2.finish",
+        "maafw.update.v2.discover",
+        "maafw.update.v2.apply",
+        "maafw.runtime.v2.check",
+        "maafw.run.v2.pretask",
+        "maafw.run.v2.plan",
+        "maafw.run.v2.finish",
+        "maafw.job.v2.poll",
+        "maafw.job.v2.stop",
+        "maafw.job.v2.close",
+    )
     provides_services = {
         **owner_provides(OWNER_NAME),
         "maafw.project.v1.detect_path": "detect_path",

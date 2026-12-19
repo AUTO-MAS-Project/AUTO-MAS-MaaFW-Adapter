@@ -37,6 +37,7 @@ from pathlib import Path as NativePath
 from typing import Annotated, ClassVar, Literal, Self
 
 from auto_mas_core import (
+    Plugin,
     ScriptEntry,
     UserEntry,
     config_manager,
@@ -44,17 +45,18 @@ from auto_mas_core import (
 from auto_mas_core.host.config import (
     ConfigCollection,
     ConfigGroup,
+    UiVisibility,
     Virtual,
     collection,
     encrypted,
     legacy,
     tz,
     ui,
+    ui_visibility,
     virtual_field,
 )
 from auto_mas_core.host.config_types import (
     STANDARD_BLOCKED_DIRS,
-    CliArgumentString,
     FilePath,
     JsonDictString,
     JsonListString,
@@ -69,7 +71,7 @@ from auto_mas_core.host.models_config_shared import (
     local_timezone,
     none_as,
 )
-from maafw_adapter_kit.account_tags import account_tags
+from maafw_interface.host.account_tags import account_tags
 from pydantic import Field
 
 # 配置分组 ``Info`` / ``Notify`` 与 SDK 基类上同名的嵌套类重名（基类的字段是小写的 ``info``、
@@ -207,7 +209,7 @@ class MaaFWUserConfig(UserEntry):
                 await super().update(other, check_visibility=check_visibility)
             return
 
-        from maafw_adapter_kit.user_update import (
+        from maafw_interface.host.user_update import (
             prepare_user_update as prepare_snapshot,
         )
 
@@ -331,14 +333,9 @@ class MaaFWConfig(ScriptEntry):
     Embedded: EmbeddedFields = Field(default_factory=EmbeddedFields)
 
     class GameFields(ConfigGroup):
-        Arguments: CliArgumentString = Field(
-            default_factory=lambda: "",
-            description="游戏启动参数，仅 DirectExe 模式使用；URL 模式的参数写进链接",
-        )
-
         CloseMode: Literal["Script", "OnFailure", "Always"] = Field(
             default_factory=lambda: "OnFailure",
-            description="AttachOnly 模式下结束后谁关游戏：Script 交给脚本（MAS 不关）；OnFailure 本次运行没正常完成（失败、超时、停止、异常）时由 MAS 关；Always 结束后一律由 MAS 关。MAS 只关本次运行开始之后才出现的进程，重试之间不关。DirectExe 与 URL 模式忽略它",
+            description="仅连接时，选择是否在结束时关闭已绑定的游戏。",
         )
 
         Hotkeys: JsonDictString = Field(
@@ -348,27 +345,12 @@ class MaaFWConfig(ScriptEntry):
 
         LaunchMode: Literal["DirectExe", "URL", "AttachOnly"] = Field(
             default_factory=lambda: "DirectExe",
-            description="游戏生命周期模式：DirectExe 由 MAS 按 exe 启动、结束后关闭；URL 由 MAS 打开链接拉起游戏、结束后关闭；AttachOnly 由脚本或用户自己启动，MAS 只接管窗口，结束后是否由 MAS 关闭见 CloseMode",
-        )
-
-        LaunchPath: FilePath = Field(
-            default_factory=lambda: None,
-            description="游戏 exe：DirectExe 模式下 MAS 启动它；URL 模式下必填，用来认出游戏（是否已在运行、等窗口、关闭、Unity 分辨率）；AttachOnly 模式下可选，用来认出要关闭的游戏",
-        )
-
-        LauncherPath: FilePath = Field(
-            default_factory=lambda: None,
-            description="AttachOnly 模式下可选的启动器 exe，MAS 兜底关闭游戏时一并关闭本次运行期间打开的启动器",
+            description="通过绑定的游戏设备启动，或仅连接已有窗口。",
         )
 
         PackageName: str = Field(
             default_factory=lambda: "",
             description="安卓游戏包名，Adb controller 用：启动模拟器时顺带把游戏拉起来。 留空表示从项目的 pipeline 里自动识别（见 embedded/game_package.py）； 自动识别是启发式的，填了这里就以这里为准。识别不出且没填则不启动游戏。",
-        )
-
-        URL: str = Field(
-            default_factory=lambda: "",
-            description="URL 模式下 MAS 打开的链接，如 steam://rungameid/<appid>",
         )
 
         UnityResolution: Literal["Off", "1920x1080", "1280x720"] = Field(
@@ -415,6 +397,10 @@ class MaaFWConfig(ScriptEntry):
     Info: InfoFields = Field(default_factory=InfoFields)
 
     class RunFields(ConfigGroup):
+        failure_replay_enabled: bool = Field(
+            default=False, description="最终失败时保存 OBS 回放"
+        )
+
         DailyOnceTasks: JsonListString = Field(
             default_factory=lambda: "[ ]",
             description="每天正常完成一次后，当天剩余时间跳过的 MaaFW 任务名列表",
@@ -466,6 +452,14 @@ class MaaFWConfig(ScriptEntry):
         )
 
     Run: RunFields = Field(default_factory=RunFields)
+
+    @ui_visibility("Run.failure_replay_enabled")
+    def _replay_visibility(self) -> UiVisibility:
+        return (
+            UiVisibility.SHOW
+            if Plugin.services.get("obs.save_replay")
+            else UiVisibility.HIDE
+        )
 
     class SelectionFields(ConfigGroup):
         Controller: JsonListString = Field(

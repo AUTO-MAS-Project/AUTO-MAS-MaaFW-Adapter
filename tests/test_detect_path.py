@@ -5,7 +5,7 @@ from app.plugin.calls import CallGate
 from app.plugin.services import ServiceRegistry
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from maafw_adapter_kit.owner_entry import owner_provides
+from maafw_interface.host.owner_entry import owner_provides
 
 from maafw_adapter.plugin import OWNER_NAME, Plugin
 

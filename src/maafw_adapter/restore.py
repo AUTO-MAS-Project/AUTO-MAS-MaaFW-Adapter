@@ -7,7 +7,7 @@ from functools import partial
 from auto_mas_core import ConfigRestorePool, RestoreContext
 from auto_mas_core.host.utils_common_config import archive
 from auto_mas_core.services import run_in_worker
-from maafw_adapter_kit.backup_archive import (
+from maafw_interface.host.backup_archive import (
     archive_mas_backup,
     build_native_preview,
     build_overlay_preview,
@@ -19,13 +19,11 @@ from maafw_adapter_kit.backup_archive import (
     restore_mas_backup,
     restore_native_backup,
 )
-from maafw_adapter_kit.services import (
+from maafw_interface.host.services import (
     PROJECT_RUN_RELEASE,
     PROJECT_RUN_RESERVE,
-    run_release_request,
-    script_request,
 )
-from maafw_native.layout import view_dir
+from maafw_interface.native.layout import view_dir
 
 from .services import client
 
@@ -91,7 +89,9 @@ async def _restore_native(ctx: RestoreContext, timestamp: str):
         raise ValueError("请先导入 MaaFW 项目")
     service = client("恢复项目配置")
     reservation = (
-        await service.call(PROJECT_RUN_RESERVE, script_request(ctx.script_id))
+        await service.call(
+            PROJECT_RUN_RESERVE, {"script_id": ctx.script_id, "purpose": "restore"}
+        )
     ).expect_ok()
     if reservation.skipped:
         raise ValueError(reservation.message)
@@ -103,7 +103,7 @@ async def _restore_native(ctx: RestoreContext, timestamp: str):
     finally:
         (
             await service.call(
-                PROJECT_RUN_RELEASE, run_release_request(reservation["key"])
+                PROJECT_RUN_RELEASE, {"reservation_id": reservation["reservation_id"]}
             )
         ).expect_ok()
 

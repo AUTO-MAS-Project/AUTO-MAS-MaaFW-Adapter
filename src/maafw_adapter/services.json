@@ -1,0 +1,25 @@
+{
+  "schema": "auto-mas.plugin-services/v1",
+  "provider": {
+    "id": "maafw_adapter",
+    "package": "maafw_adapter",
+    "import": "maafw_adapter",
+    "class": "Plugin",
+    "module": "maafw_adapter.plugin"
+  },
+  "services": [
+    {
+      "service": "maafw.project.v1.detect_path",
+      "method": "detect_path",
+      "protocol": "MaafwProjectV1DetectPathCall",
+      "async": true,
+      "overload": false,
+      "signature": [
+        "async def __call__(self, request: Mapping[str, Any] | None = None) -> dict[str, Any]: ..."
+      ],
+      "line": 126,
+      "doc": "按目录探测项目，探测结果字段与旧 HTTP 端点的 data 一致。"
+    }
+  ],
+  "warnings": []
+}
